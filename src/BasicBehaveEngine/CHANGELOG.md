@@ -2,6 +2,22 @@
 
 All notable changes to `@khronosgroup/gltf-interactivity-engine` are documented here.
 
+## [1.2.1] - 2026-11-30
+
+### Fixed
+- `event/onSelect`: multiple interactivity nodes with the same `nodeIndex` are now activated sequentially in JSON order, and the select event keeps bubbling up the tree after each activation instead of stopping at the first handler.
+
+## [1.2.0] - 2026-11-10
+
+### Added
+- `getDefaultInteractivityGraph` (split out of `validateInteractivityExtension`) resolves an extension's default graph so loaders can reject an invalid extension object.
+
+### Changed
+- `loadBehaveGraph` validates the graph against the Khronos JSON schema and throws `GraphRejectedError` for spec-invalid graphs instead of running them.
+
+### Fixed
+- Declaration uniqueness compares `op`, `extension` and input value socket ids/types (output sockets are not compared), so extension operations with different input sockets are no longer wrongly rejected as duplicates.
+
 ## [1.1.0] - 2026-10-12
 
 ### API changes

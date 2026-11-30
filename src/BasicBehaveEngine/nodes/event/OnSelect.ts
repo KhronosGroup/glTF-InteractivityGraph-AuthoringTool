@@ -70,6 +70,11 @@ export class OnSelect extends BehaveEngineNode {
 
             this.addEventToWorkQueue(this.flows.out);
         }
-        this.graphEngine.selectableNodesIndices.set(Number(this._nodeIndex), callback);
+        const callbacks = this.graphEngine.selectableNodesIndices.get(Number(this._nodeIndex));
+        if (callbacks === undefined) {
+            this.graphEngine.selectableNodesIndices.set(Number(this._nodeIndex), [callback]);
+        } else {
+            callbacks.push(callback);
+        }
     }
 }

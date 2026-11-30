@@ -323,7 +323,7 @@ export class BasicBehaveEngine implements IBehaveEngine {
     private compiledOutputs: Array<Record<string,CompiledOutput>> = [];
     private _timerID: ReturnType<typeof setTimeout> | null;
     public hoverableNodesIndices: Map<number, IHoverInformation>;
-    public selectableNodesIndices: Map<number, (selectedNode: string, controllerIndex: number, selectionPoint: [number, number, number] | undefined, selectionRayOrigin: [number, number, number] | undefined, event: string) => void>;
+    public selectableNodesIndices: Map<number, Array<(selectedNode: string, controllerIndex: number, selectionPoint: [number, number, number] | undefined, selectionRayOrigin: [number, number, number] | undefined, event: string) => void>>;
     public selectNodes: Array<OnSelect>;
     public lastHoveredNodeIndices: Map<number, number | undefined>;
     public rigidBodyTriggerNodeIndices: Map<number, IRigidBodyTriggerInformation>;
@@ -425,16 +425,24 @@ export class BasicBehaveEngine implements IBehaveEngine {
         const onSelectEventIndex = this.events.findIndex((event) => event.id === "onSelect");
         const eventRef = `/extensions/KHR_interactivity/events/${onSelectEventIndex}`;
 
+        // Multiple interactivity nodes with the same configuration are activated
+        // sequentially in JSON order, and the event continues to bubble up the
+        // tree after each activation (KHR_node_selectability). stopImmediate
+        // cancels the remaining handlers for the current node, and stopPropagation
+        // cancels the transitive activation of ancestor handlers.
         for (let nodeIndex = selectedNodeIndex;;) {
-            this.flushPendingPropagationCancellations();
-
-            if (this.propagationCancelled.has(eventRef)) {
-                break;
+            const callbacks = this.selectableNodesIndices.get(nodeIndex);
+            if (callbacks !== undefined) {
+                for (const callback of callbacks) {
+                    if (this.propagationCancelled.has(eventRef)) {
+                        return;
+                    }
+                    callback(`/nodes/${selectedNodeIndex}`, controllerIndex, selectionPoint, selectionRayOrigin, eventRef);
+                }
             }
 
-            const callback = this.selectableNodesIndices.get(nodeIndex);
-            if (callback !== undefined) {
-                callback(`/nodes/${selectedNodeIndex}`, controllerIndex, selectionPoint, selectionRayOrigin, eventRef);
+            this.flushPendingPropagationCancellations();
+            if (this.propagationCancelled.has(eventRef)) {
                 return;
             }
 

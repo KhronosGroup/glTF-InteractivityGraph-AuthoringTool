@@ -213,7 +213,7 @@ export const PointerEventMonitor = (props: { op: string; nodeIndex: number }) =>
  * Instrument a running engine so pointer-driven event nodes (event/onSelect, event/onHoverIn,
  * event/onHoverOut) notify the authoring UI when they fire — without modifying the engine itself.
  *
- * The engine registers a per-node callback for each watched glTF node in its public
+ * The engine registers per-node callbacks (one per event node) for each watched glTF node in its public
  * `selectableNodesIndices` / `hoverableNodesIndices` maps (keyed by the node's resolved watched
  * index, after the engine's parent walk). We wrap those callbacks so they also dispatch a document
  * event that PointerEventMonitor listens for, then delegate to the original. Because loadBehaveGraph
@@ -233,14 +233,18 @@ export const attachPointerEventLogging = (engine: any): void => {
         const selectable: Map<number, any> | undefined = core.selectableNodesIndices;
         const hoverable: Map<number, any> | undefined = core.hoverableNodesIndices;
 
-        selectable?.forEach((cb: any, index: number) => {
-            if (!cb || cb.__pelWrapped) { return; }
-            const wrapped = (ref: any, controllerIndex: number, selectionPoint: any, selectionRayOrigin: any) => {
-                dispatch("event/onSelect", { nodeIndex: index, controllerIndex, selectionPoint: selectionPoint ?? null, selectionRayOrigin: selectionRayOrigin ?? null });
-                return cb(ref, controllerIndex, selectionPoint, selectionRayOrigin);
-            };
-            wrapped.__pelWrapped = true;
-            selectable.set(index, wrapped);
+        // every event/onSelect on a node registers its own callback, so the map holds an array per node index
+        selectable?.forEach((callbacks: any, index: number) => {
+            if (!Array.isArray(callbacks)) { return; }
+            callbacks.forEach((cb: any, slot: number) => {
+                if (!cb || cb.__pelWrapped) { return; }
+                const wrapped = (ref: any, controllerIndex: number, selectionPoint: any, selectionRayOrigin: any, ...rest: any[]) => {
+                    dispatch("event/onSelect", { nodeIndex: index, controllerIndex, selectionPoint: selectionPoint ?? null, selectionRayOrigin: selectionRayOrigin ?? null });
+                    return cb(ref, controllerIndex, selectionPoint, selectionRayOrigin, ...rest);
+                };
+                wrapped.__pelWrapped = true;
+                callbacks[slot] = wrapped;
+            });
         });
 
         hoverable?.forEach((info: any, index: number) => {

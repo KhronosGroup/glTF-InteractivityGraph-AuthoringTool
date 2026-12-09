@@ -1,6 +1,6 @@
 import {ADecorator} from "../BasicBehaveEngine/ADecorator";
 import {BehaveEngineNode} from "../BasicBehaveEngine/BehaveEngineNode";
-import {IBehaveEngine, IJsonPtrEntry} from "../BasicBehaveEngine/IBehaveEngine";
+import {IBehaveEngine, IJsonPtrEntry, ITickScheduler, timeoutTickScheduler} from "../BasicBehaveEngine/IBehaveEngine";
 import {
     AbstractMesh,
     AnimationGroup, Camera, Color3,
@@ -28,6 +28,12 @@ import {registerBabylonCameraPointers} from "./babylonCameraPointers";
 import {createBabylonAssetNodePointers} from "./babylonAssetPointers";
 import {BabylonAssetModel} from "../components/engineViews/babylonAssetModel";
 import {createBabylonRuntimeAssetModel} from "../components/engineViews/babylonLoadedModel";
+
+/** A tick scheduled by BabylonDecorator's render-loop scheduler: the next frame's tick plus its fallback timer. */
+interface RenderLoopTickHandle {
+    timer?: unknown;
+    run?: () => void;
+}
 
 export class BabylonDecorator extends ADecorator {
     scene: Scene;
@@ -62,7 +68,20 @@ export class BabylonDecorator extends ADecorator {
                 hitNodeIndex = this.getGlTFNodeIndexForBabylonNode(result.pickedMesh);
             }
             this.hoverOn(hitNodeIndex, 0);
+
+            // engine tick for this frame: after Babylon's camera update, before the scene is drawn. An error must not
+            // escape scene.render(): Babylon only queues the next frame after the current one returns, so it would
+            // stop rendering altogether. Rethrow it outside the frame instead, like an error in a timer tick.
+            try {
+                this.pendingTick?.();
+            } catch (error) {
+                setTimeout(() => { throw error; });
+            }
         });
+        // tick the graph once per rendered frame (see renderLoopTickScheduler) instead of on an independent timer,
+        // otherwise content that follows the camera via activeCamera pointers trails it by up to a frame or more
+        this.previousTickScheduler = behaveEngine.tickScheduler;
+        behaveEngine.tickScheduler = this.renderLoopTickScheduler;
 
         this.pointerObserver = this.scene.onPointerObservable.add(async (pointerInfo) => {
             if (pointerInfo.type === PointerEventTypes.POINTERPICK) {
@@ -229,7 +248,41 @@ export class BabylonDecorator extends ADecorator {
         }, "float", false);
     }
 
+    private pendingTick: (() => void) | null = null;
+    private previousTickScheduler: ITickScheduler | undefined;
+    // Ticks with the scene's render loop while one runs (headless/NullEngine use without a loop keeps the timer).
+    // The fallback timer keeps the graph alive if frames stop coming (stopped loop) - a frame normally wins by far.
+    private static readonly renderLoopFallbackMs = 250;
+    private readonly renderLoopTickScheduler: ITickScheduler = {
+        schedule: (tick, delayMs): RenderLoopTickHandle => {
+            const previous = this.previousTickScheduler ?? timeoutTickScheduler;
+            if (this.scene.getEngine().activeRenderLoops.length === 0) {
+                return { timer: previous.schedule(tick, delayMs) };
+            }
+            const handle: RenderLoopTickHandle = {};
+            const run = () => {
+                if (this.pendingTick !== run) return;
+                this.pendingTick = null;
+                if (handle.timer !== undefined) previous.cancel(handle.timer);
+                tick();
+            };
+            this.pendingTick = run;
+            handle.run = run;
+            handle.timer = previous.schedule(run, Math.max(delayMs, BabylonDecorator.renderLoopFallbackMs));
+            return handle;
+        },
+        cancel: (handle) => {
+            const h = handle as RenderLoopTickHandle;
+            if (h.run !== undefined && this.pendingTick === h.run) this.pendingTick = null;
+            if (h.timer !== undefined) (this.previousTickScheduler ?? timeoutTickScheduler).cancel(h.timer);
+        },
+    };
+
     public dispose(): void {
+        if (this.previousTickScheduler !== undefined && this.behaveEngine.tickScheduler === this.renderLoopTickScheduler) {
+            this.behaveEngine.tickScheduler = this.previousTickScheduler;
+        }
+        this.pendingTick = null;
         if (this.beforeRenderObserver != null) {
             this.scene.onBeforeRenderObservable.remove(this.beforeRenderObserver);
             this.beforeRenderObserver = null;

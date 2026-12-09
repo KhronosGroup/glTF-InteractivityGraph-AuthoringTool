@@ -312,6 +312,101 @@ describe("ThreeDecorator", () => {
         }
     });
 
+    it("gives each material its own texture transform when GLTFLoader shares one texture between materials", () => {
+        // GLTFLoader returns the cached texture uncloned for an identity KHR_texture_transform,
+        // so materials using the same digit atlas end up with the same Texture object.
+        const atlas = new Texture();
+        const digits = [new MeshStandardMaterial(), new MeshStandardMaterial()];
+        digits.forEach((material) => material.map = atlas);
+        const scene = new Group();
+        const meshes = digits.map((material) => new Mesh(new BufferGeometry(), material));
+        meshes.forEach((mesh) => scene.add(mesh));
+        const digitMaterial = {
+            pbrMetallicRoughness: {
+                baseColorTexture: { index: 0, extensions: { KHR_texture_transform: { texCoord: 0 } } },
+            },
+        };
+        const result = {
+            scene,
+            scenes: [scene],
+            animations: [],
+            cameras: [],
+            parser: {
+                json: {
+                    scene: 0,
+                    scenes: [{ nodes: [0, 1] }],
+                    nodes: [{ mesh: 0 }, { mesh: 1 }],
+                    meshes: [{ primitives: [{ material: 0 }] }, { primitives: [{ material: 1 }] }],
+                    materials: [digitMaterial, digitMaterial],
+                },
+                associations: new Map<object, { materials?: number }>([
+                    [digits[0], { materials: 0 }],
+                    [digits[1], { materials: 1 }],
+                ]),
+            },
+        } as unknown as GLTF;
+
+        const model = buildThreeLoadedModel(result);
+        const decorator = new ThreeDecorator(new BasicBehaveEngine(60, new DOMEventBus()), model);
+        try {
+            const transform = (index: number) =>
+                `/materials/${index}/pbrMetallicRoughness/baseColorTexture/extensions/KHR_texture_transform`;
+            decorator.setPathValue(`${transform(0)}/offset`, [0.1, 0]);
+            decorator.setPathValue(`${transform(0)}/scale`, [0.1, 1]);
+            decorator.setPathValue(`${transform(1)}/offset`, [0.7, 0]);
+
+            expect(digits[0].map).not.toBe(digits[1].map);
+            expect(digits[0].map!.source).toBe(digits[1].map!.source);
+            expect(digits[0].map!.offset.toArray()).toEqual([0.1, 0]);
+            expect(digits[0].map!.repeat.toArray()).toEqual([0.1, 1]);
+            expect(digits[1].map!.offset.toArray()).toEqual([0.7, 0]);
+            expect(digits[1].map!.repeat.toArray()).toEqual([1, 1]);
+            expect(decorator.getPathValue(`${transform(0)}/offset`)).toEqual([0.1, 0]);
+        } finally {
+            decorator.dispose();
+            disposeThreeLoadedModel(model);
+        }
+    });
+
+    it("keeps texture transforms of two slots apart when one material uses the same texture twice", () => {
+        const texture = new Texture();
+        const material = new MeshStandardMaterial({ map: texture, emissiveMap: texture });
+        const scene = new Group();
+        scene.add(new Mesh(new BufferGeometry(), material));
+        const result = {
+            scene,
+            scenes: [scene],
+            animations: [],
+            cameras: [],
+            parser: {
+                json: {
+                    scene: 0,
+                    scenes: [{ nodes: [0] }],
+                    nodes: [{ mesh: 0 }],
+                    meshes: [{ primitives: [{ material: 0 }] }],
+                    materials: [{
+                        pbrMetallicRoughness: { baseColorTexture: { index: 0 } },
+                        emissiveTexture: { index: 0 },
+                    }],
+                },
+                associations: new Map<object, { materials?: number }>([[material, { materials: 0 }]]),
+            },
+        } as unknown as GLTF;
+
+        const model = buildThreeLoadedModel(result);
+        const decorator = new ThreeDecorator(new BasicBehaveEngine(60, new DOMEventBus()), model);
+        try {
+            decorator.setPathValue("/materials/0/emissiveTexture/extensions/KHR_texture_transform/offset", [0.5, 0.5]);
+
+            expect(material.map).not.toBe(material.emissiveMap);
+            expect(material.map!.offset.toArray()).toEqual([0, 0]);
+            expect(material.emissiveMap!.offset.toArray()).toEqual([0.5, 0.5]);
+        } finally {
+            decorator.dispose();
+            disposeThreeLoadedModel(model);
+        }
+    });
+
     it("implements every schema-defined material pointer for the shared Three and Needle runtime", () => {
         const scene = new Group();
         const material = completePhysicalMaterial();

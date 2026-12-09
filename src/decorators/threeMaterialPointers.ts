@@ -14,8 +14,13 @@ type ColorMaterial = MeshBasicMaterial | MeshStandardMaterial;
 
 interface TextureBinding {
     path: string;
-    select: (material: Material) => Texture | null;
+    /** Material properties that hold this glTF texture slot (metallicRoughness fills two). */
+    properties: readonly string[];
+    applies: (material: Material) => boolean;
 }
+
+/** Which glTF texture slot (binding path) owns each Three texture object. */
+type TextureOwners = Map<Texture, string>;
 
 interface MaterialPointerDefinition {
     template: string;
@@ -24,6 +29,7 @@ interface MaterialPointerDefinition {
 }
 
 export function registerThreeMaterialPointers(model: ThreeLoadedModel, bind: ThreePointerBinder): void {
+    const textureOwners: TextureOwners = new Map();
     model.materialInstances.forEach((instances, materialIndex) => {
         const sourceMaterial = model.gltf.materials?.[materialIndex] ?? {};
         const bindDefined = onlyDefinedMaterialPointers(model, materialIndex, bind);
@@ -90,7 +96,7 @@ export function registerThreeMaterialPointers(model: ThreeLoadedModel, bind: Thr
 
         for (const textureBinding of textureBindings(materialIndex)) {
             const sourcePath = textureBinding.path.split("/").slice(3);
-            bindTexturePointers(bindDefined, textureBinding, instances, getPath(sourceMaterial, sourcePath) as any);
+            bindTexturePointers(bindDefined, textureBinding, instances, getPath(sourceMaterial, sourcePath) as any, textureOwners);
         }
     });
 }
@@ -128,32 +134,73 @@ function getPath(target: any, segments: readonly string[]): unknown {
 
 function textureBindings(materialIndex: number): TextureBinding[] {
     const prefix = `/materials/${materialIndex}`;
+    const color = (path: string, ...properties: string[]): TextureBinding => ({ path: `${prefix}/${path}`, properties, applies: isColorMaterial });
+    const standard = (path: string, ...properties: string[]): TextureBinding => ({ path: `${prefix}/${path}`, properties, applies: isStandardMaterial });
+    const physical = (path: string, property: keyof MeshPhysicalMaterial): TextureBinding => ({ path: `${prefix}/extensions/${path}`, properties: [property], applies: isPhysicalMaterial });
     return [
-        { path: `${prefix}/pbrMetallicRoughness/baseColorTexture`, select: (material) => isColorMaterial(material) ? material.map : null },
-        { path: `${prefix}/pbrMetallicRoughness/metallicRoughnessTexture`, select: (material) => isStandardMaterial(material) ? material.metalnessMap ?? material.roughnessMap : null },
-        { path: `${prefix}/normalTexture`, select: (material) => isStandardMaterial(material) ? material.normalMap : null },
-        { path: `${prefix}/occlusionTexture`, select: (material) => isStandardMaterial(material) ? material.aoMap : null },
-        { path: `${prefix}/emissiveTexture`, select: (material) => isStandardMaterial(material) ? material.emissiveMap : null },
-        { path: `${prefix}/extensions/KHR_materials_anisotropy/anisotropyTexture`, select: physicalTexture("anisotropyMap") },
-        { path: `${prefix}/extensions/KHR_materials_clearcoat/clearcoatTexture`, select: physicalTexture("clearcoatMap") },
-        { path: `${prefix}/extensions/KHR_materials_clearcoat/clearcoatRoughnessTexture`, select: physicalTexture("clearcoatRoughnessMap") },
-        { path: `${prefix}/extensions/KHR_materials_clearcoat/clearcoatNormalTexture`, select: physicalTexture("clearcoatNormalMap") },
-        { path: `${prefix}/extensions/KHR_materials_iridescence/iridescenceTexture`, select: physicalTexture("iridescenceMap") },
-        { path: `${prefix}/extensions/KHR_materials_iridescence/iridescenceThicknessTexture`, select: physicalTexture("iridescenceThicknessMap") },
-        { path: `${prefix}/extensions/KHR_materials_sheen/sheenColorTexture`, select: physicalTexture("sheenColorMap") },
-        { path: `${prefix}/extensions/KHR_materials_sheen/sheenRoughnessTexture`, select: physicalTexture("sheenRoughnessMap") },
-        { path: `${prefix}/extensions/KHR_materials_specular/specularTexture`, select: physicalTexture("specularIntensityMap") },
-        { path: `${prefix}/extensions/KHR_materials_specular/specularColorTexture`, select: physicalTexture("specularColorMap") },
-        { path: `${prefix}/extensions/KHR_materials_transmission/transmissionTexture`, select: physicalTexture("transmissionMap") },
-        { path: `${prefix}/extensions/KHR_materials_volume/thicknessTexture`, select: physicalTexture("thicknessMap") },
+        color("pbrMetallicRoughness/baseColorTexture", "map"),
+        standard("pbrMetallicRoughness/metallicRoughnessTexture", "metalnessMap", "roughnessMap"),
+        standard("normalTexture", "normalMap"),
+        standard("occlusionTexture", "aoMap"),
+        standard("emissiveTexture", "emissiveMap"),
+        physical("KHR_materials_anisotropy/anisotropyTexture", "anisotropyMap"),
+        physical("KHR_materials_clearcoat/clearcoatTexture", "clearcoatMap"),
+        physical("KHR_materials_clearcoat/clearcoatRoughnessTexture", "clearcoatRoughnessMap"),
+        physical("KHR_materials_clearcoat/clearcoatNormalTexture", "clearcoatNormalMap"),
+        physical("KHR_materials_iridescence/iridescenceTexture", "iridescenceMap"),
+        physical("KHR_materials_iridescence/iridescenceThicknessTexture", "iridescenceThicknessMap"),
+        physical("KHR_materials_sheen/sheenColorTexture", "sheenColorMap"),
+        physical("KHR_materials_sheen/sheenRoughnessTexture", "sheenRoughnessMap"),
+        physical("KHR_materials_specular/specularTexture", "specularIntensityMap"),
+        physical("KHR_materials_specular/specularColorTexture", "specularColorMap"),
+        physical("KHR_materials_transmission/transmissionTexture", "transmissionMap"),
+        physical("KHR_materials_volume/thicknessTexture", "thicknessMap"),
     ];
 }
 
-function bindTexturePointers(bind: ThreePointerBinder, binding: TextureBinding, materials: Material[], source: any): void {
+/**
+ * Returns the Three textures behind one glTF texture slot, each owned by that slot alone.
+ *
+ * GLTFLoader caches textures by glTF texture index and only clones them when the slot's
+ * KHR_texture_transform carries an offset, scale or rotation. Materials that reference the
+ * same texture with an identity transform (a digit atlas shared by every HUD digit, say)
+ * therefore share one Texture object, and a transform write to one material would move
+ * them all. Any texture already owned by another slot is cloned and put on this slot's
+ * materials; the clone shares the image Source, so the GPU upload is still shared.
+ */
+function ownSlotTextures(binding: TextureBinding, materials: Material[], owners: TextureOwners): Texture[] {
+    const clones = new Map<Texture, Texture>();
+    const textures = new Set<Texture>();
+    for (const material of materials) {
+        if (!binding.applies(material)) continue;
+        const slots = material as unknown as Record<string, Texture | null | undefined>;
+        for (const property of binding.properties) {
+            const texture = slots[property];
+            if (!texture?.isTexture) continue;
+            const owner = owners.get(texture);
+            if (owner === undefined || owner === binding.path) {
+                owners.set(texture, binding.path);
+                textures.add(texture);
+                continue;
+            }
+            let clone = clones.get(texture);
+            if (!clone) {
+                clone = texture.clone();
+                clones.set(texture, clone);
+                owners.set(clone, binding.path);
+            }
+            slots[property] = clone;
+            textures.add(clone);
+        }
+    }
+    return [...textures];
+}
+
+function bindTexturePointers(bind: ThreePointerBinder, binding: TextureBinding, materials: Material[], source: any, owners: TextureOwners): void {
     if (source === undefined) {
         return;
     }
-    const textures = unique(materials.map(binding.select).filter((texture): texture is Texture => texture !== null));
+    const textures = ownSlotTextures(binding, materials, owners);
     let channel = source.extensions?.KHR_texture_transform?.texCoord ?? source.texCoord ?? 0;
     let offset = [...(source.extensions?.KHR_texture_transform?.offset ?? [0, 0])];
     let scale = [...(source.extensions?.KHR_texture_transform?.scale ?? [1, 1])];
@@ -223,16 +270,6 @@ function bindColor<T extends Material>(
     });
 }
 
-function physicalTexture(property: keyof MeshPhysicalMaterial): (material: Material) => Texture | null {
-    return (material) => {
-        if (!isPhysicalMaterial(material)) {
-            return null;
-        }
-        const value = material[property];
-        return (value as Texture | undefined)?.isTexture ? value as Texture : null;
-    };
-}
-
 function isColorMaterial(material: Material): material is ColorMaterial {
     return Boolean((material as MeshBasicMaterial).isMeshBasicMaterial || (material as MeshStandardMaterial).isMeshStandardMaterial);
 }
@@ -251,10 +288,6 @@ function setNormalScale(target: { x: number; y: number; set(x: number, y: number
 
 function markNeedsUpdate(materials: Material[]): void {
     materials.forEach((material) => material.needsUpdate = true);
-}
-
-function unique<T>(values: T[]): T[] {
-    return [...new Set(values)];
 }
 
 function asArray(value: unknown): number[] {

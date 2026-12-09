@@ -1,5 +1,6 @@
 /** @jest-environment node */
-import { AssetContainer, Mesh, MorphTarget, MorphTargetManager, NullEngine, Scene, SceneLoader, TransformNode, Vector3 } from "@babylonjs/core";
+import { AssetContainer, FreeCamera, Mesh, MeshBuilder, MorphTarget, MorphTargetManager, NullEngine, PickingInfo, Scene, SceneLoader, TransformNode, Vector3 } from "@babylonjs/core";
+import { jest } from "@jest/globals";
 import "@babylonjs/loaders/glTF";
 import { GLTFFileLoader } from "@babylonjs/loaders";
 import { BasicBehaveEngine } from "../src/BasicBehaveEngine/BasicBehaveEngine";
@@ -305,6 +306,73 @@ test("loaded primitive visibility and picking follow logical ancestry and local 
         expect(engine.getPathValue("/nodes/2/extensions/KHR_node_visibility/visible")).toEqual([false]);
     } finally {
         decorator?.dispose(); engine.dispose(); container?.dispose(); scene.dispose(); renderer.dispose();
+    }
+});
+
+test("select and hover rays ignore KHR_node_visibility and only skip unselectable / unhoverable nodes", async () => {
+    // node test environment: Scene.simulatePointerUp constructs a PointerEvent
+    const definedPointerEvent = (globalThis as any).PointerEvent === undefined;
+    if (definedPointerEvent) (globalThis as any).PointerEvent = class extends Event { constructor(type: string, init?: object) { super(type); Object.assign(this, init); } };
+    const renderer = new NullEngine();
+    const scene = new Scene(renderer);
+    const engine = new BasicBehaveEngine(60, new TestEventBus());
+    let container: AssetContainer | undefined;
+    let decorator: BabylonDecorator | undefined;
+    try {
+        registerKHRInteractivityExtension();
+        const bytes = fixture(json => {
+            json.scenes[0].nodes = [0];
+            json.nodes[0].extensions = {
+                KHR_node_visibility: { visible: false },
+                KHR_node_selectability: { selectable: true },
+                KHR_node_hoverability: { hoverable: true },
+            };
+            json.extensionsUsed = ["KHR_node_visibility", "KHR_node_selectability", "KHR_node_hoverability"];
+        });
+        container = await SceneLoader.LoadAssetContainerAsync("", `data:model/gltf-binary;base64,${bytes.toString("base64")}`, scene, undefined, ".glb");
+        container.addAllToScene();
+        // the glTF triangle (0,0,0) (1,0,0) (0,1,0) ends up at Babylon x in [-1, 0]; look at it through the screen center
+        const camera = new FreeCamera("camera", new Vector3(-0.25, 0.25, -5), scene);
+        camera.setTarget(new Vector3(-0.25, 0.25, 0));
+        scene.activeCamera = camera;
+        scene.pointerX = renderer.getRenderWidth() / 2;
+        scene.pointerY = renderer.getRenderHeight() / 2;
+        // a hidden mesh that is not part of the glTF asset (e.g. a helper) between the camera and the triangle:
+        // neither ray stops at it
+        const helper = MeshBuilder.CreatePlane("hidden helper", { size: 10 }, scene);
+        helper.position.z = -2;
+        helper.isVisible = false;
+        // no frame has been rendered: Babylon would keep the world matrix cached at creation for this render id
+        helper.computeWorldMatrix(true);
+        const model = buildBabylonLoadedModel(container);
+        decorator = new BabylonDecorator(engine, buildBabylonDecoratorWorld(model), scene);
+        expect(model.assetModel!.nodes[0].meshes.every(mesh => !mesh.isVisible)).toBe(true);
+        const select = jest.spyOn(decorator, "select").mockImplementation(() => undefined);
+        const hoverOn = jest.spyOn(decorator, "hoverOn").mockImplementation(() => undefined);
+        // a real click: Babylon's own pointer pick only sees visible meshes, so it misses the hidden triangle
+        // (no POINTERPICK); the decorator still has to select it from the tap
+        expect(scene.pick(scene.pointerX, scene.pointerY).hit).toBe(false);
+        const click = () => scene.simulatePointerUp(new PickingInfo());
+        // the second click of a fast double click raises POINTERDOUBLETAP instead of POINTERTAP
+        const doubleClick = () => scene.simulatePointerUp(new PickingInfo(), undefined, true);
+        const frame = () => scene.onBeforeRenderObservable.notifyObservers(scene);
+
+        click(); frame();
+        expect(select).toHaveBeenCalledTimes(1);
+        expect(select.mock.calls[0][0]).toBe(0);
+        expect(hoverOn).toHaveBeenLastCalledWith(0, 0);
+        doubleClick();
+        expect(select).toHaveBeenCalledTimes(2);
+        expect(select.mock.calls[1][0]).toBe(0);
+
+        engine.setPathValue("/nodes/0/extensions/KHR_node_selectability/selectable", [false]);
+        engine.setPathValue("/nodes/0/extensions/KHR_node_hoverability/hoverable", [false]);
+        click(); doubleClick(); frame();
+        expect(select).toHaveBeenCalledTimes(2);
+        expect(hoverOn).toHaveBeenLastCalledWith(undefined, 0);
+    } finally {
+        decorator?.dispose(); engine.dispose(); container?.dispose(); scene.dispose(); renderer.dispose();
+        if (definedPointerEvent) delete (globalThis as any).PointerEvent;
     }
 });
 

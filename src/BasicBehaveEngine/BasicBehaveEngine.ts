@@ -1,5 +1,5 @@
 import {compileControlNodes,compileValueOutputs,CompiledOutput} from './compiledEvaluation';
-import {IBehaveEngine, IEventBus, IEventQueueItem, IHoverInformation, IInterpolateAction, IJsonPtrEntry, IRigidBodyTriggerInformation} from "./IBehaveEngine";
+import {IBehaveEngine, IEventBus, ITickScheduler, timeoutTickScheduler, IEventQueueItem, IHoverInformation, IInterpolateAction, IJsonPtrEntry, IRigidBodyTriggerInformation} from "./IBehaveEngine";
 import {JsonPtrTrie} from "./JsonPtrTrie";
 import {BehaveEngineNode, IBehaviourNodeProps} from "./BehaveEngineNode";
 import {OnStartNode} from "./nodes/event/OnStart";
@@ -321,7 +321,8 @@ export class BasicBehaveEngine implements IBehaveEngine {
     // bumped by clearValueEvaluationCache; node output caches from an older epoch are stale
     public valueEvaluationEpoch = 0;
     private compiledOutputs: Array<Record<string,CompiledOutput>> = [];
-    private _timerID: ReturnType<typeof setTimeout> | null;
+    private _timerID: unknown | null;
+    private _tickScheduler: ITickScheduler = timeoutTickScheduler;
     public hoverableNodesIndices: Map<number, IHoverInformation>;
     public selectableNodesIndices: Map<number, Array<(selectedNode: string, controllerIndex: number, selectionPoint: [number, number, number] | undefined, selectionRayOrigin: [number, number, number] | undefined, event: string) => void>>;
     public selectNodes: Array<OnSelect>;
@@ -361,6 +362,24 @@ export class BasicBehaveEngine implements IBehaveEngine {
 
     public get lastTickTime() {
         return this._lastTickTime - this._pauseDuration;
+    }
+
+    /** How the next tick is scheduled while the graph runs (default: setTimeout at the engine fps). A running
+     * tick loop moves over to the new scheduler. */
+    public get tickScheduler(): ITickScheduler {
+        return this._tickScheduler;
+    }
+
+    public set tickScheduler(scheduler: ITickScheduler) {
+        const running = this._timerID !== null;
+        if (running) {
+            this._tickScheduler.cancel(this._timerID);
+            this._timerID = null;
+        }
+        this._tickScheduler = scheduler;
+        if (running) {
+            this.scheduleNextTick();
+        }
     }
 
     public get fps() {
@@ -524,7 +543,7 @@ export class BasicBehaveEngine implements IBehaveEngine {
 
     public dispose = () => {
         if (this._timerID !== null) {
-            clearTimeout(this._timerID);
+            this._tickScheduler.cancel(this._timerID);
             this._timerID = null;
         }
         this.clearScheduledDelays();
@@ -741,7 +760,7 @@ export class BasicBehaveEngine implements IBehaveEngine {
             this.addEventToWorkQueue(startFlow);
         }
         if (this._timerID !== null) {
-            clearTimeout(this._timerID);
+            this._tickScheduler.cancel(this._timerID);
             this._timerID = null;
         }
         if (runGraph) {
@@ -752,7 +771,7 @@ export class BasicBehaveEngine implements IBehaveEngine {
     public pauseEventQueue = () => {
         this._pauseTickTime = performance.now();
         if (this._timerID !== null) {
-            clearTimeout(this._timerID);
+            this._tickScheduler.cancel(this._timerID);
             this._timerID = null;
         }
     }
@@ -943,12 +962,16 @@ export class BasicBehaveEngine implements IBehaveEngine {
             tickNode.processNode()
         }
         if (this._timerID !== null) {
-            clearTimeout(this._timerID);
+            this._tickScheduler.cancel(this._timerID);
         }
         if (manualStep) {
             return;
         }
-        this._timerID = setTimeout(() => {
+        this.scheduleNextTick();
+    }
+
+    private scheduleNextTick() {
+        this._timerID = this._tickScheduler.schedule(() => {
             try {
                 this.executeEventQueue();
             } catch (e) {
@@ -957,7 +980,7 @@ export class BasicBehaveEngine implements IBehaveEngine {
                 if (this.executionErrorListener === undefined) { throw e; }
                 this.executionErrorListener(e);
             }
-        }, 1000 / this.fps)
+        }, 1000 / this.fps);
     }
 
     /** Receives runtime errors that stopped the event loop after the initial load. */

@@ -1,4 +1,4 @@
-import {IBehaveEngine, IEventQueueItem, IInterpolateAction, IJsonPtrEntry} from "./IBehaveEngine";
+import {IBehaveEngine, IEventQueueItem, IInterpolateAction, IJsonPtrEntry, ITickScheduler} from "./IBehaveEngine";
 import {BehaveEngineNode} from "./BehaveEngineNode";
 import {IInteractivityFlow} from "./types/InteractivityGraph";
 import { ApplyImpulse } from "./nodes/rigid_body/ApplyImpulse";
@@ -141,6 +141,14 @@ export abstract class ADecorator implements IBehaveEngine {
 
     public get fps(): number {
         return this.behaveEngine.fps;
+    }
+
+    public get tickScheduler(): ITickScheduler {
+        return this.behaveEngine.tickScheduler;
+    }
+
+    public set tickScheduler(scheduler: ITickScheduler) {
+        this.behaveEngine.tickScheduler = scheduler;
     }
 
     loadBehaveGraph(behaveGraph: any, runGraph = true) {

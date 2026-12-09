@@ -37,6 +37,22 @@ export class BabylonDecorator extends ADecorator {
     private readonly nodeModel: BabylonAssetModel;
     private beforeRenderObserver: Observer<Scene> | null = null;
     private pointerObserver: Observer<PointerInfo> | null = null;
+    private readonly assetMeshes: ReadonlySet<AbstractMesh>;
+
+    // KHR_node_selectability: the select ray considers a glTF node's meshes iff the node and all its ancestors are
+    // selectable (mirrored into isPickable by babylonAssetPointers), regardless of KHR_node_visibility. Babylon's
+    // default predicate also requires isVisible, which made hidden but selectable nodes unselectable; other meshes
+    // keep that default (enabled, visible and pickable).
+    private readonly isSelectCandidate = (mesh: AbstractMesh): boolean =>
+        mesh.isEnabled() && mesh.isPickable && (mesh.isVisible || this.assetMeshes.has(mesh));
+
+    // KHR_node_hoverability, same object testing as the select ray: a glTF node's meshes are hit iff the node and all
+    // its ancestors are hoverable (mirrored into metadata.compositeHoverability), regardless of visibility; other
+    // meshes only when enabled, visible and pickable.
+    private readonly isHoverCandidate = (mesh: AbstractMesh): boolean =>
+        mesh.isEnabled() && (this.assetMeshes.has(mesh)
+            ? mesh.metadata?.compositeHoverability !== false
+            : mesh.isVisible && mesh.isPickable);
 
     constructor(behaveEngine: IBehaveEngine, world: any, scene: Scene) {
         super(behaveEngine);
@@ -47,6 +63,7 @@ export class BabylonDecorator extends ADecorator {
         this.registerKnownPointers();
         this.bridgeReferencePointers();
         this.bridgeAssetNodePointers();
+        this.assetMeshes = new Set(this.nodeModel.nodes.flatMap(node => node.meshes));
         // dealing with hoverability refactor this once/if babylon has an api for hoverability
         this.hoveredNodeIndex = -1;
         this.beforeRenderObserver = this.scene.onBeforeRenderObservable.add(() => {
@@ -56,7 +73,7 @@ export class BabylonDecorator extends ADecorator {
                 Matrix.Identity(),
                 this.scene.activeCamera,
             );
-            const result = this.scene.pickWithRay(ray, (m) => m.metadata == null || m.metadata.compositeHoverability != false);
+            const result = this.scene.pickWithRay(ray, this.isHoverCandidate);
             let hitNodeIndex : number | undefined = undefined;
             if (result && result.pickedMesh) {
                 hitNodeIndex = this.getGlTFNodeIndexForBabylonNode(result.pickedMesh);
@@ -65,7 +82,10 @@ export class BabylonDecorator extends ADecorator {
         });
 
         this.pointerObserver = this.scene.onPointerObservable.add(async (pointerInfo) => {
-            if (pointerInfo.type === PointerEventTypes.POINTERPICK) {
+            // POINTERTAP, not POINTERPICK: Babylon only raises PICK when its own down/up picks (visible meshes only)
+            // hit, so a click on a hidden but selectable node would never get here. TAP is raised for the same clicks.
+            // A second click within Babylon's double-click delay raises DOUBLETAP instead of TAP; it is a select too.
+            if (pointerInfo.type === PointerEventTypes.POINTERTAP || pointerInfo.type === PointerEventTypes.POINTERDOUBLETAP) {
                 const ray = this.scene.createPickingRay(
                     this.scene.pointerX,
                     this.scene.pointerY,
@@ -73,7 +93,7 @@ export class BabylonDecorator extends ADecorator {
                     this.scene.activeCamera,
                 );
 
-                const hit = this.scene.pickWithRay(ray);
+                const hit = this.scene.pickWithRay(ray, this.isSelectCandidate);
                 if (hit == null || hit.pickedMesh == null) {
                     return;
                 }

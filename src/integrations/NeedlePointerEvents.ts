@@ -241,7 +241,9 @@ function interactionEnabled(
         current;
         current = current.parent
     ) {
-        if (!current.visible || current.userData[property] === false)
+        // KHR_node_visibility: visibility does not affect selectability or hoverability; the ray hits the first
+        // selectable/hoverable object regardless of visibility
+        if (current.userData[property] === false)
             return false;
     }
     return true;

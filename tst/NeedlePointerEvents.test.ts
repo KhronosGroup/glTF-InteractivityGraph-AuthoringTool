@@ -128,7 +128,7 @@ describe("Needle XR target rays", () => {
         mesh.geometry.dispose();
         (mesh.material as MeshBasicMaterial).dispose();
     });
-    it("uses Needle world rays for both inputs, rejects disabled ancestors, and clears stale hover on exit/disconnect", () => {
+    it("uses Needle world rays for both inputs, rejects disabled ancestors, ignores visibility, and clears stale hover on exit/disconnect", () => {
         const scene = new Group();
         const parent = new Group();
         const mesh = new Mesh(new SphereGeometry(0.5), new MeshBasicMaterial());
@@ -199,9 +199,13 @@ describe("Needle XR target rays", () => {
         expect(decorator.hoverOn).toHaveBeenLastCalledWith(undefined, 1);
         delete parent.userData.selectable;
         delete parent.userData.hoverable;
+        // KHR_node_visibility: a hidden node stays selectable and hoverable
         parent.visible = false;
+        input.update();
         select(1);
-        expect(decorator.select).not.toHaveBeenCalled();
+        expect(decorator.select).toHaveBeenCalledWith(4, 1, expect.any(Array), [2.1, 1.1, 0]);
+        expect(decorator.hoverOn).toHaveBeenLastCalledWith(4, 1);
+        decorator.select.mockClear();
         parent.visible = true;
         controllers[0].connected = false;
         input.update();

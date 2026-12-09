@@ -112,7 +112,7 @@ describe("Babylon camera object model", () => {
         o.orthoLeft = -2; o.orthoRight = 2; o.orthoBottom = -3; o.orthoTop = 3;
         scene.metadata = { gltfCameraDefinitions: [{ perspective: { aspectRatio: 1.5, yfov: 0.8, znear: 0.1, zfar: 100 } }, { orthographic: { xmag: 2, ymag: 3, znear: 0.1, zfar: 100 } }] };
         const bindings = new Map<string, { get: () => number[]; set?: (value: number[]) => void }>();
-        registerBabylonCameraPointers(scene, (path, _type, get, set) => bindings.set(path, { get, set }));
+        registerBabylonCameraPointers(scene, (path, _type, get, set) => bindings.set(path, { get: get as () => number[], set }));
         try {
             for (const [field, value] of Object.entries({ aspectRatio: 2, yfov: 1, znear: 0.25, zfar: 50 })) bindings.get("/cameras/0/perspective/" + field)!.set!([value]);
             for (const c of [p, clone]) {
@@ -127,7 +127,7 @@ describe("Babylon camera object model", () => {
         const engine = new NullEngine({ renderWidth: 600, renderHeight: 400, textureSize: 512, deterministicLockstep: false, lockstepMaxSteps: 4 });
         const scene = new Scene(engine); scene.useRightHandedSystem = true;
         const bindings = new Map<string, () => number[]>();
-        registerBabylonCameraPointers(scene, (path, _type, get) => bindings.set(path, get));
+        registerBabylonCameraPointers(scene, (path, _type, get) => bindings.set(path, get as () => number[]));
         const get = (field: string) => bindings.get(active + field)!();
         try {
             expect(get("position").every(Number.isNaN)).toBe(true);

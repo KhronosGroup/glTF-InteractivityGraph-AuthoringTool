@@ -1,7 +1,7 @@
 import {
     addCustomExtensionPlugin,
+    onBeforeRender,
     onClear,
-    onUpdate,
     removeCustomImportExtensionType,
     type Context,
     type INeedleGLTFExtensionPlugin,
@@ -63,11 +63,15 @@ function bindNeedleRuntime(runtime: InteractivityRuntime, context: Context, poin
         ));
     }
 
-    const removeUpdate = onUpdate((currentContext) => {
+    // Per frame in onBeforeRender, not onUpdate: Needle runs component onBeforeRender (OrbitControls moves the camera
+    // there) before these callbacks, so the graph ticks after this frame's camera update and before drawing, and
+    // camera-following content (e.g. a HUD reading activeCamera) is in step instead of a frame behind.
+    const removeUpdate = onBeforeRender((currentContext) => {
         if (currentContext !== context) return;
         runtime.setCamera((needleContext.xrCamera ?? context.mainCamera ?? null) as Camera | null);
         runtime.update(context.time.deltaTime);
         xrInput?.update();
+        runtime.frame();
     });
     const removeClear = onClear((currentContext) => {
         if (currentContext !== context) return;

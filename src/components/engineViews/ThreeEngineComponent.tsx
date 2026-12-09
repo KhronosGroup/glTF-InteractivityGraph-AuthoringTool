@@ -264,6 +264,8 @@ export const ThreeEngineComponent: React.FC<ThreeEngineComponentProps> = ({ mode
 
         const render = (): void => {
             controls.update();
+            // tick the graph after the camera update and before drawing, so camera-following content is in step
+            runtimeRef.current?.frame();
             renderer.render(scene, camera);
             animationFrameRef.current = requestAnimationFrame(render);
         };

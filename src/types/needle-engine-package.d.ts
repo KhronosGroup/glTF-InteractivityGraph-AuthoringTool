@@ -17,3 +17,5 @@ export function addCustomExtensionPlugin(plugin: INeedleGLTFExtensionPlugin): vo
 export function removeCustomImportExtensionType(plugin: INeedleGLTFExtensionPlugin): void;
 export function onClear(callback: (context: Context) => void): () => void;
 export function onUpdate(callback: (context: Context) => void): () => void;
+/** Per frame, after component onBeforeRender (e.g. OrbitControls' camera update) and before the main camera renders. */
+export function onBeforeRender(callback: (context: Context) => void): () => void;

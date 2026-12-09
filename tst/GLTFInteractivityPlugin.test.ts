@@ -156,7 +156,7 @@ describe("Needle interactivity registration", () => {
         jest.unstable_mockModule("@needle-tools/engine", () => ({
             addCustomExtensionPlugin,
             removeCustomImportExtensionType,
-            onUpdate: (callback: (context: unknown) => void) => {
+            onBeforeRender: (callback: (context: unknown) => void) => {
                 updateCallbacks.push(callback);
                 return jest.fn();
             },

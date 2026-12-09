@@ -6,6 +6,7 @@ import type { IEventBus } from "../BasicBehaveEngine/IBehaveEngine";
 import { getCustomEventChannel, type IInteractivityGraph } from "../BasicBehaveEngine/types/InteractivityGraph";
 import type { ThreeLoadedModel } from "./ThreeLoadedModel";
 import { ThreeDecorator } from "../decorators/ThreeDecorator";
+import { FrameTickScheduler } from "./frameTickScheduler";
 
 export const INTERACTIVITY_RUNTIME = Symbol.for("three-gltf-interactivity/runtime");
 
@@ -20,6 +21,7 @@ export class InteractivityRuntime {
     readonly decorator: ThreeDecorator;
     readonly model: ThreeLoadedModel;
 
+    private readonly frameTicks: FrameTickScheduler;
     private readonly cleanupCallbacks = new Set<() => void>();
     private disposed = false;
 
@@ -31,6 +33,8 @@ export class InteractivityRuntime {
         this.engine = new BasicBehaveEngine(options.fps ?? 60, eventBus);
         this.decorator = new ThreeDecorator(this.engine, model);
         this.decorator.setManualAnimationUpdates(options.manualAnimationUpdates ?? false);
+        this.frameTicks = new FrameTickScheduler(this.engine.tickScheduler);
+        this.engine.tickScheduler = this.frameTicks;
     }
 
     get graph(): IInteractivityGraph | undefined {
@@ -62,6 +66,12 @@ export class InteractivityRuntime {
 
     update(deltaSeconds: number): void {
         this.decorator.updateAnimations(deltaSeconds);
+    }
+
+    /** Call once per rendered frame, after the camera update and before drawing: the graph then ticks in step with
+     * the frame (see FrameTickScheduler). Without these calls the graph ticks on a timer at the engine fps. */
+    frame(): void {
+        this.frameTicks.frame();
     }
 
     addCleanup(callback: () => void): () => void {

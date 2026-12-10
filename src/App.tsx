@@ -237,7 +237,7 @@ export const App = () => {
                 className={`app-split__pane${viewMode === "scene" ? " app-split__pane--hidden" : ""}`}
                 style={{flexGrow: viewMode === "both" ? 1 - splitRatio : 1}}
             >
-                <AuthoringComponent/>
+                <AuthoringComponent visible={viewMode !== "scene"}/>
             </div>
           </div>
         </main>

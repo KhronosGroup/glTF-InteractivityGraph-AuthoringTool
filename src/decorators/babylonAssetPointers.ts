@@ -1,4 +1,4 @@
-import { MorphTargetManager, Quaternion, Vector3 } from "@babylonjs/core";
+import { AbstractMesh, MorphTargetManager, Quaternion, TransformNode, Vector3 } from "@babylonjs/core";
 import { IJsonPtrEntry } from "../BasicBehaveEngine/IBehaveEngine";
 import { BabylonAssetModel } from "../components/engineViews/babylonAssetModel";
 
@@ -20,6 +20,10 @@ export function createBabylonAssetNodePointers(model: BabylonAssetModel): Map<st
                 visible &&= ancestor.visible; selectable &&= ancestor.selectable; hoverable &&= ancestor.hoverable;
             }
             node.native.metadata = { ...node.native.metadata, selectable: node.selectable, hoverable: node.hoverable };
+            // Babylon's KHR_node_visibility loader hides initially invisible nodes on their TransformNode, and meshes
+            // with inheritVisibility follow the nearest ancestor that has isVisible set: keep it in sync, or such
+            // nodes can never be shown again
+            if (!(node.native instanceof AbstractMesh)) (node.native as TransformNode & { isVisible?: boolean }).isVisible = visible;
             for (const mesh of node.meshes) {
                 mesh.isVisible = visible;
                 mesh.isPickable = selectable;

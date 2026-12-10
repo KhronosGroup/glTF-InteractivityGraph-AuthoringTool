@@ -33,7 +33,7 @@ import { reconcileNodeSockets } from '../authoring/socketReconciler';
 import { countReferencesByIndex, findNodesWithReferences, remapReferencesAfterDelete, type ReferenceKind } from '../authoring/referenceRemap';
 import { joinSearchTerms } from '../authoring/searchText';
 import { useFullscreen } from '../hooks/useFullscreen';
-import { IconAddNode, IconCustomEvents, IconFullscreen, IconJsonView, IconLegend, IconNodeTypes, IconReload, IconSearch, IconVariables } from './toolbarIcons';
+import { IconAddNode, IconAutoLayout, IconCustomEvents, IconFullscreen, IconJsonView, IconLegend, IconNodeTypes, IconReload, IconSearch, IconVariables } from './toolbarIcons';
 import { getShortcutLabels } from '../utils/platform';
 import { layoutAuthoredNodes, needsAutoLayout } from '../authoring/layout/runLayout';
 import '../css/flowNodes.css';
@@ -81,11 +81,14 @@ enum AuthoringComponentModelType {
     NONE
 }
 
-const MenuBarButton = (props: {id: string, icon: React.ReactNode, label: string, isActive: boolean, onClick: () => void}) => (
+const MenuBarButton = (props: {id: string, icon: React.ReactNode, label: string, isActive: boolean, onClick: () => void, title?: string, disabled?: boolean}) => (
     <button
         id={props.id}
         className={`graph-menu-bar-btn${props.isActive ? " is-active" : ""}`}
         onClick={props.onClick}
+        aria-label={props.label}
+        title={props.title ?? props.label}
+        disabled={props.disabled}
     >
         {props.icon}
         {props.label}
@@ -403,6 +406,26 @@ export const AuthoringComponent = () => {
             }
         }
     }, [graph])
+
+    // Re-run the auto-layout over the whole graph, replacing every node position (there is no undo).
+    const [arranging, setArranging] = useState(false);
+    const autoLayoutGraph = useCallback(async () => {
+        if (arranging || graph.nodes.length === 0) { return; }
+        setArranging(true);
+        try {
+            const positions = await layoutAuthoredNodes(graph.nodes, graph.types);
+            const byUid = new Map<string, XYPosition>();
+            graph.nodes.forEach((graphNode, i) => {
+                const position = { x: positions[2 * i], y: positions[2 * i + 1] };
+                graphNode.metadata = { ...graphNode.metadata, positionX: position.x, positionY: position.y };
+                if (graphNode.uid !== undefined) { byUid.set(graphNode.uid, position); }
+            });
+            setNodes((nds: Node[]) => nds.map((n) => { const p = byUid.get(n.id); return p ? { ...n, position: p } : n; }));
+            requestAnimationFrame(() => frameGraph(300));
+        } finally {
+            setArranging(false);
+        }
+    }, [arranging, graph, setNodes, frameGraph]);
 
     const hasIntersection = (arr1: any[], arr2: any[]): boolean => {
         const set1 = new Set(arr1);
@@ -1394,6 +1417,16 @@ export const AuthoringComponent = () => {
                     label={"Node Types"}
                     isActive={authoringComponentModal === AuthoringComponentModelType.NODE_LIST}
                     onClick={() => togglePanel(AuthoringComponentModelType.NODE_LIST)}
+                />
+                <MenuBarDivider/>
+                <MenuBarButton
+                    id={"auto-layout-btn"}
+                    icon={<IconAutoLayout/>}
+                    label={"Auto Layout"}
+                    title={"Auto Layout: rearrange all nodes (replaces the current positions)"}
+                    isActive={arranging}
+                    disabled={arranging}
+                    onClick={autoLayoutGraph}
                 />
                 <span className={"panel__toolbar-spacer"}/>
                 {/* view actions live on the right of the bar, ahead of the status indicators */}

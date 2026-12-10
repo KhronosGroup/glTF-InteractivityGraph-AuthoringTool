@@ -35,6 +35,7 @@ import { joinSearchTerms } from '../authoring/searchText';
 import { useFullscreen } from '../hooks/useFullscreen';
 import { IconAddNode, IconCustomEvents, IconFullscreen, IconJsonView, IconLegend, IconNodeTypes, IconReload, IconSearch, IconVariables } from './toolbarIcons';
 import { getShortcutLabels } from '../utils/platform';
+import { layoutAuthoredNodes, needsAutoLayout } from '../authoring/layout/runLayout';
 import '../css/flowNodes.css';
 
 const nodeTypes = interactivityNodeSpecs.reduce((nodes, node) => {
@@ -1103,6 +1104,15 @@ export const AuthoringComponent = () => {
             // wires come back painted neutral gray and the expensive per-edge type resolve is skipped
             // here — they're recolored once propagation runs below.
             setLoadingState({ active: true, step: "Arranging", progress: 0.78 });
+            // imported graphs carry no positions (only this tool writes them): lay them out first,
+            // off the main thread for big graphs; the writeback below then persists them
+            if (needsAutoLayout(graph.nodes)) {
+                const positions = await layoutAuthoredNodes(graph.nodes, graph.types);
+                if (cancelled) { return; }
+                graph.nodes.forEach((node, i) => {
+                    node.metadata = { ...node.metadata, positionX: positions[2 * i], positionY: positions[2 * i + 1] };
+                });
+            }
             const result = getAuthorGraph(graph, { deferTypes: true });
             const loadedNodes: Node[] = result[0];
             const loadedEdges: Edge[] = result[1];

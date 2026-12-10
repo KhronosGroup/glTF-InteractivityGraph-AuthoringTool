@@ -22,8 +22,26 @@ export interface IJsonPtrEntry {
     setValue: (path: string, value: any) => void;
 }
 
+/**
+ * Schedules the engine's next tick. The default runs ticks on a timer at the engine fps, independent of rendering.
+ * Renderers can tick once per rendered frame instead, after their camera update and before drawing, so graphs that
+ * read the camera (e.g. a HUD following activeCamera) are in step with the frame instead of lagging behind it; the
+ * engine fps then no longer caps the tick rate (KHR_interactivity: at most one tick per rendered frame).
+ */
+export interface ITickScheduler {
+    schedule: (tick: () => void, delayMs: number) => unknown;
+    cancel: (handle: unknown) => void;
+}
+
+export const timeoutTickScheduler: ITickScheduler = {
+    schedule: (tick, delayMs) => setTimeout(tick, delayMs),
+    cancel: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+};
+
 export interface IBehaveEngine {
     get fps():number;
+    /** See ITickScheduler; default: timer at the engine fps. */
+    tickScheduler: ITickScheduler;
     /**
      * Callback function to process the start of a Behave Engine node.
      * @param node - The Behave Engine node that has started.

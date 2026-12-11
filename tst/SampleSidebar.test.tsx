@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { jest } from "@jest/globals";
 import {
     buildSampleUrl,
+    filterInteractivitySamples,
     orderSampleModels,
     resolveSampleVariant,
     Sample,
@@ -101,27 +102,88 @@ describe("SampleSidebar variants", () => {
     it("loads the selected JSON glTF variant from the sidebar", async () => {
         process.env.REACT_APP_KHR_INTERACTIVITY_SAMPLE_ASSETS_URL =
             "https://raw.githubusercontent.com/needle-tools/glTF-Test-Assets-Interactivity/fix/manual-fixes";
-        const fetchMock = jest.fn<typeof fetch>()
-            .mockResolvedValueOnce(mockResponse([showcase]))
-            .mockResolvedValueOnce(mockResponse([testAsset]))
-            .mockResolvedValueOnce(mockResponse([]));
+        const fetchMock = mockCatalogs({
+            "glTF-Test-Assets-Interactivity/fix/manual-fixes/Models/model-index.json": [showcase],
+            "test-index.json": [testAsset],
+            "mathtests-index.json": [],
+            "glTF-Sample-Assets/main/Models/model-index.json": [],
+        });
         Object.defineProperty(globalThis, "fetch", { configurable: true, value: fetchMock });
         const onSelectModel = jest.fn();
         render(<SampleSidebar onSelectModel={onSelectModel} />);
 
         fireEvent.click(screen.getByRole("button", { name: /open samples and tests/i }));
+        fireEvent.click(screen.getByLabelText("Test Assets"));
         await screen.findByText("Bow Shooting");
         fireEvent.click(screen.getByLabelText("glTF"));
         fireEvent.click(screen.getByText("Bow Shooting"));
 
-        expect(fetchMock).toHaveBeenNthCalledWith(1,
+        expect(fetchMock).toHaveBeenCalledWith(
             "https://raw.githubusercontent.com/needle-tools/glTF-Test-Assets-Interactivity/fix/manual-fixes/Models/model-index.json",
         );
         await waitFor(() => expect(onSelectModel).toHaveBeenCalledWith(
             "https://raw.githubusercontent.com/needle-tools/glTF-Test-Assets-Interactivity/fix/manual-fixes/Models/BowShooting/glTF/BowShooting.gltf",
         ));
     });
+
+    it("keeps only glTF-Sample-Assets models tagged interactivity", () => {
+        const tagged = (name: string, tags: string[]): Sample => ({ label: name, name, tags, variants: {} });
+        const samples = [tagged("Duck", ["core"]), tagged("Calculator", ["showcase", "Interactivity"]), tagged("Untagged", [])];
+        expect(filterInteractivitySamples(samples).map(({ name }) => name)).toEqual(["Calculator"]);
+    });
+
+    it("lists only tagged glTF-Sample-Assets models under Samples, the rest under Test Assets", async () => {
+        const calculator: Sample = { label: "Calculator", name: "Calculator", tags: ["interactivity"], variants: { "glTF-Binary": "Calculator.glb" } };
+        Object.defineProperty(globalThis, "fetch", { configurable: true, value: mockCatalogs({
+            "glTF-Test-Assets-Interactivity/main/Models/model-index.json": [showcase],
+            "test-index.json": [testAsset],
+            "mathtests-index.json": [],
+            "glTF-Sample-Assets/main/Models/model-index.json": [calculator],
+        }) });
+        render(<SampleSidebar onSelectModel={jest.fn()} />);
+
+        fireEvent.click(screen.getByRole("button", { name: /open samples and tests/i }));
+        await screen.findByText("Calculator");
+        expect(screen.queryByText("Bow Shooting")).toBeNull();
+        expect(screen.queryByText("Pointer Get")).toBeNull();
+
+        fireEvent.click(screen.getByLabelText("Test Assets"));
+        expect(screen.getByText("Bow Shooting")).toBeTruthy();
+        expect(screen.getByText("Pointer Get")).toBeTruthy();
+        expect(screen.queryByText("Calculator")).toBeNull();
+    });
+
+    it("lists tagged glTF-Sample-Assets models and loads them from that repository", async () => {
+        const calculator: Sample = { label: "Calculator", name: "Calculator", tags: ["interactivity"], variants: { "glTF-Binary": "Calculator.glb" } };
+        const fetchMock = mockCatalogs({
+            "glTF-Test-Assets-Interactivity/main/Models/model-index.json": [showcase],
+            "test-index.json": [],
+            "mathtests-index.json": [],
+            "glTF-Sample-Assets/main/Models/model-index.json": [calculator, { label: "Duck", name: "Duck", tags: ["core"], variants: {} }],
+        });
+        Object.defineProperty(globalThis, "fetch", { configurable: true, value: fetchMock });
+        const onSelectModel = jest.fn();
+        render(<SampleSidebar onSelectModel={onSelectModel} />);
+
+        fireEvent.click(screen.getByRole("button", { name: /open samples and tests/i }));
+        fireEvent.click(await screen.findByText("Calculator"));
+
+        expect(screen.queryByText("Duck")).toBeNull();
+        expect(onSelectModel).toHaveBeenCalledWith(
+            "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/Calculator/glTF-Binary/Calculator.glb",
+        );
+    });
 });
+
+// answers each catalog request by the first key its URL ends with
+function mockCatalogs(catalogs: Record<string, unknown>) {
+    return jest.fn<typeof fetch>(async (input) => {
+        const url = String(input);
+        const key = Object.keys(catalogs).find((suffix) => url.endsWith(suffix));
+        if (key === undefined) throw new Error(`unexpected fetch ${url}`);
+        return mockResponse(catalogs[key]);
+    });
+}
 
 function mockResponse(value: unknown): Response {
     return {

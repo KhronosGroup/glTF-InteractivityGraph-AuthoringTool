@@ -60,7 +60,7 @@ Schema metadata is committed to the repo. `npm start`, `npm run build`, and the 
 
 2. Open your web browser and go to [http://localhost:3000](http://localhost:3000).
 
-   The Samples sidebar loads the Khronos `main` catalog by default. To test an unmerged asset branch, set `REACT_APP_KHR_INTERACTIVITY_SAMPLE_ASSETS_URL` to its raw repository URL before starting the app.
+   The Samples sidebar loads the Khronos `main` catalog by default. To test an unmerged asset branch, set `REACT_APP_KHR_INTERACTIVITY_SAMPLE_ASSETS_URL` to its raw repository URL before starting the app. Models tagged `interactivity` in [glTF-Sample-Assets](https://github.com/KhronosGroup/glTF-Sample-Assets) are listed too; `REACT_APP_GLTF_SAMPLE_ASSETS_URL` points that list at another branch the same way.
 
 3. Use the app's interface to create or load your glTF asset. (There is a menu bar for adding custom events and variables on the right hand side, right-click the authoring view panel to bring up the add node modal)
 

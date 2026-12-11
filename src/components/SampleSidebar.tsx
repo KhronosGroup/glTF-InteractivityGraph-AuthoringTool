@@ -7,7 +7,14 @@ const SAMPLE_VARIANTS: ReadonlyArray<{ key: SampleVariant; label: string }> = [
   { key: 'glTF-Binary', label: 'GLB' },
   { key: 'glTF', label: 'glTF' },
 ];
+const SAMPLE_CATEGORIES: ReadonlyArray<{ key: 'samples' | 'tests'; label: string }> = [
+  { key: 'samples', label: 'Samples' },
+  { key: 'tests', label: 'Test Assets' },
+];
 const DEFAULT_REPO_URL = 'https://raw.githubusercontent.com/KhronosGroup/glTF-Test-Assets-Interactivity/main/';
+// the general Khronos sample catalog; only its entries tagged INTERACTIVITY_TAG are listed
+const GLTF_SAMPLE_ASSETS_URL = 'https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/';
+const INTERACTIVITY_TAG = 'interactivity';
 const SAMPLE_BASE_PATH = 'Models/';
 const TEST_BASE_PATH = 'Tests/Interactivity/';
 const PRIORITIZED_SAMPLE_NAMES = [
@@ -23,6 +30,11 @@ const PRIORITIZED_SAMPLE_NAMES = [
 export function getSampleAssetsBaseUrl(): string {
   const configuredUrl = process.env.REACT_APP_KHR_INTERACTIVITY_SAMPLE_ASSETS_URL?.trim();
   const baseUrl = configuredUrl || DEFAULT_REPO_URL;
+  return baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
+}
+
+export function getGltfSampleAssetsBaseUrl(): string {
+  const baseUrl = process.env.REACT_APP_GLTF_SAMPLE_ASSETS_URL?.trim() || GLTF_SAMPLE_ASSETS_URL;
   return baseUrl.endsWith('/') ? baseUrl : `${baseUrl}/`;
 }
 
@@ -54,6 +66,16 @@ export function orderSampleModels(samples: readonly Sample[]): Sample[] {
     .map(({ sample }) => sample);
 }
 
+// a sample model and the repository it loads from
+export interface SampleEntry {
+  model: Sample;
+  repoUrl: string;
+}
+
+export function filterInteractivitySamples(samples: readonly Sample[]): Sample[] {
+  return samples.filter((sample) => sample.tags?.some((tag) => tag.toLowerCase() === INTERACTIVITY_TAG));
+}
+
 /**
  * Props for the SampleSidebar component
  */
@@ -69,11 +91,17 @@ interface SampleSidebarProps {
  */
 export const SampleSidebar: React.FC<SampleSidebarProps> = ({ onSelectModel }) => {
   const baseRepoUrl = getSampleAssetsBaseUrl();
+  const gltfSamplesUrl = getGltfSampleAssetsBaseUrl();
   // State to manage the sidebar visibility, data, loading state, and errors
   const [show, setShow] = useState(false);
   const [sampleModels, setSampleModels] = useState<Sample[]>([]);
   const [testModels, setTestModels] = useState<Sample[]>([]);
   const [mathTestModels, setMathTestModels] = useState<Sample[]>([]);
+  // null until the glTF-Sample-Assets catalog has been fetched (or failed)
+  const [gltfSampleModels, setGltfSampleModels] = useState<Sample[] | null>(null);
+  // Samples: glTF-Sample-Assets models tagged interactivity. Test Assets: everything of
+  // glTF-Test-Assets-Interactivity (its models, tests and math tests).
+  const [category, setCategory] = useState<'samples' | 'tests'>('samples');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [debugData, setDebugData] = useState<unknown>(null);
@@ -88,7 +116,8 @@ export const SampleSidebar: React.FC<SampleSidebarProps> = ({ onSelectModel }) =
     
     setLoading(true);
     setError(null);
-    
+    void fetchGltfSamples();
+
     try {
       // Fetch sample models
       const sampleResponse = await fetch(
@@ -160,17 +189,30 @@ export const SampleSidebar: React.FC<SampleSidebarProps> = ({ onSelectModel }) =
     }
   };
 
+  // separate from the lists above: an outage of this catalog must not hide them
+  const fetchGltfSamples = async () => {
+    try {
+      const response = await fetch(`${gltfSamplesUrl}${SAMPLE_BASE_PATH}model-index.json`);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      setGltfSampleModels(Array.isArray(data) ? orderSampleModels(filterInteractivitySamples(data)) : []);
+    } catch (err) {
+      console.warn('Failed to fetch the glTF-Sample-Assets catalog:', err);
+      setGltfSampleModels([]);
+    }
+  };
+
   /**
    * When a sample is selected, construct the full URL and call the onSelectModel callback
    */
-  const handleSelectSample = (model: Sample, isTestModel: boolean) => {
+  const handleSelectSample = (model: Sample, isTestModel: boolean, repoUrl = baseRepoUrl) => {
     const variant = resolveSampleVariant(model, preferredVariant);
     if (!variant) {
       console.error('Selected model has no loadable glTF variant', model);
       return;
     }
 
-    const modelUrl = buildSampleUrl(model, isTestModel, variant, baseRepoUrl);
+    const modelUrl = buildSampleUrl(model, isTestModel, variant, repoUrl);
     console.log('Loading model:', modelUrl);
     
     onSelectModel(modelUrl);
@@ -207,7 +249,23 @@ export const SampleSidebar: React.FC<SampleSidebarProps> = ({ onSelectModel }) =
         </Offcanvas.Header>
         <Offcanvas.Body>
             <>
-          <ButtonGroup className="w-100 mb-3" aria-label="Asset format">
+          <ButtonGroup className="w-100 mb-2" aria-label="Category">
+            {SAMPLE_CATEGORIES.map(({ key, label }) => (
+              <ToggleButton
+                key={key}
+                id={`sample-category-${key}`}
+                type="radio"
+                name="sample-category"
+                value={key}
+                variant="outline-primary"
+                checked={category === key}
+                onChange={() => setCategory(key)}
+              >
+                {label}
+              </ToggleButton>
+            ))}
+          </ButtonGroup>
+          <ButtonGroup size="sm" className="w-100 mb-3" aria-label="Asset format">
             {SAMPLE_VARIANTS.map(({ key, label }) => (
               <ToggleButton
                 key={key}
@@ -253,51 +311,39 @@ export const SampleSidebar: React.FC<SampleSidebarProps> = ({ onSelectModel }) =
             </div>
           )}
 
-          {!loading && !error && sampleModels.length === 0 && testModels.length === 0 && (
-            <div>No samples available. Please try again later.</div>
+          {category === 'samples' && gltfSampleModels !== null && (
+            <>
+              <a href="https://github.com/KhronosGroup/glTF-Sample-Assets" target="_blank">See on GitHub</a>
+              {gltfSampleModels.length === 0 ? (
+                <div className="text-muted small mt-2">
+                  No glTF-Sample-Assets models are tagged "{INTERACTIVITY_TAG}" yet. The interactivity
+                  sample models are under Test Assets.
+                </div>
+              ) : (
+                <SampleModelList
+                  entries={gltfSampleModels.map((model) => ({ model, repoUrl: gltfSamplesUrl }))}
+                  preferredVariant={preferredVariant}
+                  onSelect={({ model, repoUrl }) => handleSelectSample(model, false, repoUrl)}
+                />
+              )}
+            </>
           )}
 
+          {category === 'tests' && !loading && !error && sampleModels.length + testModels.length + mathTestModels.length === 0 && (
+            <div>No test assets available. Please try again later.</div>
+          )}
+
+          {category === 'tests' && (
+          <>
           {sampleModels.length > 0 && (
             <>
               <h5 className="mt-3 mb-2">Sample Models</h5>
               <a href="https://github.com/KhronosGroup/glTF-Test-Assets-Interactivity" target="_blank">See on GitHub</a>
-              <ListGroup>
-                {sampleModels.map((model, index) => (
-                  <ListGroup.Item 
-                    key={index}
-                    action 
-                    onClick={() => handleSelectSample(model, false)}
-                    className="d-flex flex-column align-items-start"
-                  >
-                    <div className="d-flex w-100 justify-content-between">
-                      <h6 className="mb-1">{model.label || model.name}</h6>
-                      <VariantBadge model={model} preferredVariant={preferredVariant} />
-                    </div>
-                    <div>{model.description}</div>
-                    {model.screenshot && (
-                      <img 
-                        src={`${baseRepoUrl}${SAMPLE_BASE_PATH}${model.name}/${model.screenshot}`}
-                        alt={model.label || model.name} 
-                        className="img-fluid mt-2 mb-2" 
-                        style={{ maxWidth: '120px', height: 'auto' }}
-                      />
-                    )}
-
-                    {model.tags && Array.isArray(model.tags) && model.tags.length > 0 && (
-                      <div className="mt-1">
-                        {model.tags.map((tag, tagIndex) => (
-                          <span 
-                            key={tagIndex} 
-                            className="sample-tag"
-                          >
-                            {tag}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </ListGroup.Item>
-                ))}
-              </ListGroup>
+              <SampleModelList
+                entries={sampleModels.map((model) => ({ model, repoUrl: baseRepoUrl }))}
+                preferredVariant={preferredVariant}
+                onSelect={({ model }) => handleSelectSample(model, false)}
+              />
             </>
           )}
 
@@ -370,6 +416,8 @@ export const SampleSidebar: React.FC<SampleSidebarProps> = ({ onSelectModel }) =
             </>
           )}
           </>
+          )}
+          </>
         </Offcanvas.Body>
       </Offcanvas>
     </>
@@ -392,6 +440,46 @@ export function buildSampleUrl(
   const basePath = isTestModel ? TEST_BASE_PATH : SAMPLE_BASE_PATH;
   return `${baseRepoUrl}${basePath}${model.name}/${variant}/${fileName}`;
 }
+
+// a catalog list with description, screenshot and tags per model
+const SampleModelList: React.FC<{
+  entries: SampleEntry[];
+  preferredVariant: SampleVariant;
+  onSelect: (entry: SampleEntry) => void;
+}> = ({ entries, preferredVariant, onSelect }) => (
+  <ListGroup>
+    {entries.map((entry) => { const { model } = entry; return (
+      // keyed by source, not position: the second catalog arriving reorders the list
+      <ListGroup.Item
+        key={`${entry.repoUrl}${model.name}`}
+        action
+        onClick={() => onSelect(entry)}
+        className="d-flex flex-column align-items-start"
+      >
+        <div className="d-flex w-100 justify-content-between">
+          <h6 className="mb-1">{model.label || model.name}</h6>
+          <VariantBadge model={model} preferredVariant={preferredVariant} />
+        </div>
+        <div>{model.description}</div>
+        {model.screenshot && (
+          <img
+            src={`${entry.repoUrl}${SAMPLE_BASE_PATH}${model.name}/${model.screenshot}`}
+            alt={model.label || model.name}
+            className="img-fluid mt-2 mb-2"
+            style={{ maxWidth: '120px', height: 'auto' }}
+          />
+        )}
+        {model.tags && Array.isArray(model.tags) && model.tags.length > 0 && (
+          <div className="mt-1">
+            {model.tags.map((tag, tagIndex) => (
+              <span key={tagIndex} className="sample-tag">{tag}</span>
+            ))}
+          </div>
+        )}
+      </ListGroup.Item>
+    ); })}
+  </ListGroup>
+);
 
 const VariantBadge: React.FC<{ model: Sample; preferredVariant: SampleVariant }> = ({ model, preferredVariant }) => {
   const variant = resolveSampleVariant(model, preferredVariant);

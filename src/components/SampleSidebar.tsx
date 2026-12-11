@@ -7,7 +7,7 @@ const SAMPLE_VARIANTS: ReadonlyArray<{ key: SampleVariant; label: string }> = [
   { key: 'glTF-Binary', label: 'GLB' },
   { key: 'glTF', label: 'glTF' },
 ];
-const BASE_REPO_URL = 'https://raw.githubusercontent.com/KhronosGroup/glTF-Test-Assets-Interactivity/main/';
+const BASE_REPO_URL = 'https://raw.githubusercontent.com/needle-tools/glTF-Test-Assets-Interactivity/main/';
 const SAMPLE_BASE_PATH = 'Models/';
 const TEST_BASE_PATH = 'Tests/Interactivity/';
 
@@ -62,7 +62,7 @@ export const SampleSidebar: React.FC<SampleSidebarProps> = ({ onSelectModel }) =
     try {
       // Fetch sample models
       const sampleResponse = await fetch(
-        'https://raw.githubusercontent.com/KhronosGroup/glTF-Test-Assets-Interactivity/main/Models/model-index.json'
+        'https://raw.githubusercontent.com/needle-tools/glTF-Test-Assets-Interactivity/main/Models/model-index.json'
       );
       
       if (!sampleResponse.ok) {
@@ -74,7 +74,7 @@ export const SampleSidebar: React.FC<SampleSidebarProps> = ({ onSelectModel }) =
       
       // Fetch test models
       const testResponse = await fetch(
-        'https://raw.githubusercontent.com/KhronosGroup/glTF-Test-Assets-Interactivity/main/Tests/Interactivity/test-index.json'
+        'https://raw.githubusercontent.com/needle-tools/glTF-Test-Assets-Interactivity/main/Tests/Interactivity/test-index.json'
       );
       
       if (!testResponse.ok) {
@@ -83,7 +83,7 @@ export const SampleSidebar: React.FC<SampleSidebarProps> = ({ onSelectModel }) =
 
             // Fetch test models
       const mathTestResponse = await fetch(
-        'https://raw.githubusercontent.com/KhronosGroup/glTF-Test-Assets-Interactivity/main/Tests/Interactivity/mathtests-index.json'
+        'https://raw.githubusercontent.com/needle-tools/glTF-Test-Assets-Interactivity/main/Tests/Interactivity/mathtests-index.json'
       );
       
       if (!mathTestResponse.ok) {
@@ -224,7 +224,7 @@ export const SampleSidebar: React.FC<SampleSidebarProps> = ({ onSelectModel }) =
           {sampleModels.length > 0 && (
             <>
               <h5 className="mt-3 mb-2">Sample Models</h5>
-              <a href="https://github.com/KhronosGroup/glTF-Test-Assets-Interactivity" target="_blank">See on GitHub</a>
+              <a href="https://github.com/needle-tools/glTF-Test-Assets-Interactivity" target="_blank">See on GitHub</a>
               <ListGroup>
                 {sampleModels.map((model, index) => (
                   <ListGroup.Item 
@@ -268,7 +268,7 @@ export const SampleSidebar: React.FC<SampleSidebarProps> = ({ onSelectModel }) =
           {testModels.length > 0 && (
             <>
               <h5 className="mt-4 mb-2">Test Assets</h5>
-              <a href="https://github.com/KhronosGroup/glTF-Test-Assets-Interactivity/" target="_blank">See on GitHub</a>
+              <a href="https://github.com/needle-tools/glTF-Test-Assets-Interactivity/" target="_blank">See on GitHub</a>
               <ListGroup>
                 {testModels.map((model, index) => (
                   <ListGroup.Item 
@@ -303,7 +303,7 @@ export const SampleSidebar: React.FC<SampleSidebarProps> = ({ onSelectModel }) =
           {mathTestModels.length > 0 && (
             <>
               <h5 className="mt-4 mb-2">Math Test Assets</h5>
-              <a href="https://github.com/KhronosGroup/glTF-Test-Assets-Interactivity/" target="_blank">See on GitHub</a>
+              <a href="https://github.com/needle-tools/glTF-Test-Assets-Interactivity/" target="_blank">See on GitHub</a>
               <ListGroup>
                 {mathTestModels.map((model, index) => (
                   <ListGroup.Item 

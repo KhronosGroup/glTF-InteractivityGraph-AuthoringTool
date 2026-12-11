@@ -19,6 +19,8 @@ declare module "needle-engine-runtime" {
 
     export class OrbitControls {
         fitCamera(options?: NeedleCameraFitOptions): unknown;
+        setCameraTargetPosition(position?: { x: number; y: number; z: number } | null, immediateOrDuration?: boolean | number): void;
+        setLookTargetPosition(position?: { x: number; y: number; z: number } | null, immediateOrDuration?: boolean | number): void;
     }
 
     export interface NeedleCameraFitOptions {

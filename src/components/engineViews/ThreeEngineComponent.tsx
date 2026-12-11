@@ -34,6 +34,7 @@ import { findModelEntry, ModelFileEntry } from "./modelFiles";
 import { useModelSourceUrl } from "./modelSourceUrl";
 import { ModelDropOverlay, ModelFileControls } from "./ModelFileControls";
 import { MODEL_VIEW_Z_DIRECTION } from "./cameraFraming";
+import { threeFileCameraView } from "./threeDefaultCamera";
 
 /** upper bound for the device-pixel render scale, as in the Babylon view */
 const MAX_RENDER_SCALE = 2;
@@ -111,6 +112,18 @@ export const ThreeEngineComponent: React.FC<ThreeEngineComponentProps> = ({ mode
         controlsRef.current.update();
     };
 
+    // open a model as its author framed it, when it carries a camera; orbiting stays free
+    const frameLoadedModel = (model: ThreeLoadedModel): void => {
+        frameModel(model);
+        const camera = cameraRef.current;
+        const controls = controlsRef.current;
+        const view = threeFileCameraView(model.scene);
+        if (!view || !camera || !controls) return;
+        camera.position.copy(view.position);
+        controls.target.copy(view.target);
+        controls.update();
+    };
+
     const loadSource = async (
         source: ModelSource,
         authoredGraph: IInteractivityGraph,
@@ -141,7 +154,7 @@ export const ThreeEngineComponent: React.FC<ThreeEngineComponentProps> = ({ mode
 
             loadedModelRef.current = model;
             scene.add(model.scene);
-            frameModel(model);
+            frameLoadedModel(model);
             sourceRef.current = source;
             setModelName(source.kind === "files" ? source.model.file.name : source.url.split("/").pop() ?? "model.glb");
 

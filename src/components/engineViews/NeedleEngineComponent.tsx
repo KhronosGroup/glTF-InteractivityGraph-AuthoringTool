@@ -23,6 +23,7 @@ import { findModelEntry, ModelFileEntry } from "./modelFiles";
 import { useModelSourceUrl } from "./modelSourceUrl";
 import { ModelDropOverlay, ModelFileControls } from "./ModelFileControls";
 import { MODEL_VIEW_Z_DIRECTION } from "./cameraFraming";
+import { threeFileCameraView } from "./threeDefaultCamera";
 import { loadSelectedModelGraph } from "./modelGraphExecution";
 import type { NeedleContext } from "../../integrations/NeedlePointerEvents";
 import { resolveEmbeddedGraph, type ThreeLoadedModel } from "./threeLoadedModel";
@@ -78,6 +79,16 @@ function frameNeedleModel(context: NeedleMenuContext, objects: unknown): void {
         cameraNearFar: "auto",
         immediate: true,
     });
+}
+
+// open a model as its author framed it, when it carries a camera; orbiting stays free. fitCamera
+// above still runs first for the near/far planes.
+function alignNeedleToFileCamera(context: NeedleMenuContext, root: unknown): void {
+    const controls = getComponent(context.mainCamera, OrbitControls);
+    const view = threeFileCameraView(root);
+    if (!controls || !view) return;
+    controls.setCameraTargetPosition(view.position, true);
+    controls.setLookTargetPosition(view.target, true);
 }
 
 export const NeedleEngineComponent: React.FC<NeedleEngineComponentProps> = ({ modelUrl }) => {
@@ -184,6 +195,7 @@ export const NeedleEngineComponent: React.FC<NeedleEngineComponentProps> = ({ mo
             },
         });
         frameNeedleModel(context, (file as unknown as { scene: unknown }).scene);
+        alignNeedleToFileCamera(context, (file as unknown as { scene: unknown }).scene);
         setGraphRunning(true);
         clearGraphDirty();
     };

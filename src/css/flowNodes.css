@@ -1632,3 +1632,41 @@
     filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
     will-change: transform;
 }
+
+/* stands in for the graph editor of a big graph until the user loads it */
+.large-graph-prompt {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: var(--sp-4);
+}
+
+.large-graph-prompt__card {
+    max-width: 26rem;
+    padding: var(--sp-4);
+    background: var(--surface-0);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow);
+}
+
+.large-graph-prompt__title {
+    font-size: var(--fs-lg);
+    margin: 0 0 var(--sp-2);
+}
+
+.large-graph-prompt__hint {
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
+}
+
+/* passive node count ahead of Search Graph in the editor toolbar */
+.graph-node-count {
+    font-size: var(--fs-sm);
+    color: var(--text-muted);
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+    margin: 0 var(--sp-2);
+    user-select: none;
+}

@@ -34,8 +34,9 @@ import { countReferencesByIndex, findNodesWithReferences, remapReferencesAfterDe
 import { joinSearchTerms } from '../authoring/searchText';
 import { trackEvent, trackEventThrottled } from '../utils/analytics';
 import { useFullscreen } from '../hooks/useFullscreen';
-import { IconAddNode, IconCustomEvents, IconFullscreen, IconJsonView, IconLegend, IconNodeTypes, IconReload, IconSearch, IconVariables } from './toolbarIcons';
+import { IconAddNode, IconAutoLayout, IconCustomEvents, IconFullscreen, IconJsonView, IconLegend, IconNodeTypes, IconReload, IconSearch, IconVariables } from './toolbarIcons';
 import { getShortcutLabels } from '../utils/platform';
+import { layoutAuthoredNodes, needsAutoLayout } from '../authoring/layout/runLayout';
 import '../css/flowNodes.css';
 
 const nodeTypes = interactivityNodeSpecs.reduce((nodes, node) => {
@@ -81,13 +82,14 @@ enum AuthoringComponentModelType {
     NONE
 }
 
-const MenuBarButton = (props: {id: string, icon: React.ReactNode, label: string, isActive: boolean, onClick: () => void}) => (
+const MenuBarButton = (props: {id: string, icon: React.ReactNode, label: string, isActive: boolean, onClick: () => void, title?: string, disabled?: boolean}) => (
     <button
         id={props.id}
         className={`graph-menu-bar-btn${props.isActive ? " is-active" : ""}`}
         onClick={props.onClick}
         aria-label={props.label}
-        title={props.label}
+        title={props.title ?? props.label}
+        disabled={props.disabled}
     >
         {props.icon}
         <span className="graph-menu-bar-btn__label">{props.label}</span>
@@ -95,6 +97,37 @@ const MenuBarButton = (props: {id: string, icon: React.ReactNode, label: string,
 );
 
 const MenuBarDivider = () => <div className="graph-menu-bar-divider"/>;
+
+// above this node count the editor canvas is only built after the user agrees (see buildCanvas)
+const LARGE_GRAPH_NODE_COUNT = 2000;
+
+interface CanvasLoadJob {
+    graph: AuthoredGraph;
+    cancelled: boolean;
+    // the model-only pass already propagated types (getAuthorGraph can color wires directly)
+    typesResolved: boolean;
+    // set while/after the model-only pass ran because the canvas was deferred
+    modelReady?: Promise<void>;
+}
+
+const HIDDEN: React.CSSProperties = { display: "none" };
+
+const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+
+// stands in for the whole editor until the user chooses to build the canvas of a big graph
+const LargeGraphPrompt = (props: { nodeCount: number, onLoad: () => void }) => (
+    <div className={"large-graph-prompt"} data-testid={"large-graph-prompt"}>
+        <div className={"large-graph-prompt__card"}>
+            <h3 className={"large-graph-prompt__title"}>Large graph</h3>
+            <p>
+                This graph has {props.nodeCount.toLocaleString("en-US")} nodes. Building the graph editor
+                for it can take a while and slows the page down while it is open.
+            </p>
+            <p className={"large-graph-prompt__hint"}>The 3D scene runs without it.</p>
+            <Button variant={"success"} onClick={props.onLoad} data-testid={"large-graph-load-btn"}>Load graph editor</Button>
+        </div>
+    </div>
+);
 
 // shared chrome for every in-graph overlay editor (Add Node, JSON View, Variables, ...): one card
 // look, one close affordance, and sizing that follows the graph panel rather than the viewport
@@ -248,7 +281,8 @@ const DiagnosticsCounter = (props: { diagnostics: IGraphDiagnostic[], onJumpToNo
 const outputSocketTypes = (outputs: Record<string, AuthoredValue> | undefined): string =>
     Object.entries(outputs ?? {}).map(([socket, value]) => `${socket}:${value?.type}`).join(",");
 
-export const AuthoringComponent = () => {
+// `visible`: whether the editor pane is shown; while hidden a newly loaded graph's canvas is not built
+export const AuthoringComponent = ({ visible = true }: { visible?: boolean }) => {
     const reactFlowRef = useRef<HTMLDivElement | null>(null);
     const [reactFlowInstance, setReactFlowInstance] = useState<any>(null);
     const [authoringComponentModal, setAuthoringComponentModal] = useState<AuthoringComponentModelType>(AuthoringComponentModelType.NONE)
@@ -415,6 +449,27 @@ export const AuthoringComponent = () => {
             }
         }
     }, [graph])
+
+    // Re-run the auto-layout over the whole graph, replacing every node position (there is no undo).
+    const [arranging, setArranging] = useState(false);
+    const autoLayoutGraph = useCallback(async () => {
+        if (arranging || graph.nodes.length === 0) { return; }
+        setArranging(true);
+        try {
+            const positions = await layoutAuthoredNodes(graph.nodes, graph.types);
+            const byUid = new Map<string, XYPosition>();
+            graph.nodes.forEach((graphNode, i) => {
+                const position = { x: positions[2 * i], y: positions[2 * i + 1] };
+                graphNode.metadata = { ...graphNode.metadata, positionX: position.x, positionY: position.y };
+                if (graphNode.uid !== undefined) { byUid.set(graphNode.uid, position); }
+            });
+            setNodes((nds: Node[]) => nds.map((n) => { const p = byUid.get(n.id); return p ? { ...n, position: p } : n; }));
+            trackEvent('graph_auto_layout', { nodeCount: graph.nodes.length });
+            requestAnimationFrame(() => frameGraph(300));
+        } finally {
+            setArranging(false);
+        }
+    }, [arranging, graph, setNodes, frameGraph]);
 
     const hasIntersection = (arr1: any[], arr2: any[]): boolean => {
         const set1 = new Set(arr1);
@@ -1109,30 +1164,60 @@ export const AuthoringComponent = () => {
         clipboardRef.current = prev;
     }, [nodes, pasteNodes]);
 
-    // Rebuild the canvas from the model whenever a *new* graph is loaded. loadGraphFromJson swaps
-    // the graph object's identity (setGraph); interactive edits keep the same object, so this only
-    // fires on load. Needs the reactflow instance for fitView, so a load that lands before the
-    // instance is ready leaves lastSyncedGraphRef untouched and retries once the instance arrives.
-    useEffect(() => {
-        if (graph === lastSyncedGraphRef.current) { return; }
-        // the untouched initial graph means nothing has been loaded yet — don't rebuild. Any real
-        // load (even of an empty graph) replaces identity via setGraph, so it won't match this.
-        if (graph === initialGraph) { return; }
-        if (!reactFlowInstance) { return; }
-        lastSyncedGraphRef.current = graph;
+    // Canvas (re)build per loaded graph. loadGraphFromJson swaps the graph object's identity
+    // (setGraph); interactive edits keep the same object, so a new identity means a new load.
+    // Mounting every node is the slow part of a load, so the canvas is only built when the editor
+    // is visible, and a graph above LARGE_GRAPH_NODE_COUNT waits for the user's go-ahead. Until
+    // then only the model work runs (layout, type resolution, validation): the engine,
+    // diagnostics and export need that, not the canvas.
+    const loadJobRef = useRef<CanvasLoadJob | null>(null);
+    const [canvasConfirmedFor, setCanvasConfirmedFor] = useState<AuthoredGraph | null>(null);
+    const [canvasBuiltFor, setCanvasBuiltFor] = useState<AuthoredGraph | null>(null);
+    const awaitingCanvasConsent = graph !== initialGraph && canvasBuiltFor !== graph
+        && canvasConfirmedFor !== graph && graph.nodes.length > LARGE_GRAPH_NODE_COUNT;
 
-        // A newer load supersedes this rebuild: setGraph swaps identity, re-running this effect; the
-        // cleanup flips `cancelled` so the in-flight async build bails at its next checkpoint instead
-        // of interleaving batches / stale state onto the newer graph.
-        let cancelled = false;
-        const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    // imported graphs carry no positions (only this tool writes them): lay them out first, off the
+    // main thread for big graphs; the canvas build writes them back per node too
+    const applyAutoLayout = async (job: CanvasLoadJob) => {
+        if (!needsAutoLayout(job.graph.nodes)) { return; }
+        const positions = await layoutAuthoredNodes(job.graph.nodes, job.graph.types);
+        if (job.cancelled) { return; }
+        job.graph.nodes.forEach((node, i) => {
+            node.metadata = { ...node.metadata, positionX: positions[2 * i], positionY: positions[2 * i + 1] };
+        });
+    };
 
-        const rebuild = async () => {
+    // model-only load: what a load needs without the canvas
+    const prepareModel = async (job: CanvasLoadJob): Promise<void> => {
+        setLoadingState({ active: true, step: "Arranging", progress: 0.78 });
+        await applyAutoLayout(job);
+        if (job.cancelled) { return; }
+        setLoadingState({ active: true, step: "Resolving types", progress: 0.9 });
+        await nextFrame();
+        if (job.cancelled) { return; }
+        propagateGraphGroupTypes(job.graph.nodes, true);
+        job.typesResolved = true;
+        setLoadingState({ active: true, step: "Checking", progress: 0.97 });
+        const committed = await runLiveValidation({ markApplied: true });
+        if (job.cancelled || !committed) { return; }
+        setLoadingState(null);
+    };
+
+    const buildCanvas = async (job: CanvasLoadJob) => {
+        const graph = job.graph;
+        if (job.modelReady !== undefined) {
+            // the model pass ran while the canvas was deferred: wait for it, then only mount
+            await job.modelReady;
+            if (job.cancelled) { return; }
+        } else {
             // "Arranging": lay out nodes and build edges. Types are deferred (deferTypes) so value
-            // wires come back painted neutral gray and the expensive per-edge type resolve is skipped
-            // here — they're recolored once propagation runs below.
+            // wires come back painted neutral gray and the expensive per-edge type resolve is
+            // skipped here — they're recolored once propagation runs below.
             setLoadingState({ active: true, step: "Arranging", progress: 0.78 });
-            const result = getAuthorGraph(graph, { deferTypes: true });
+            await applyAutoLayout(job);
+            if (job.cancelled) { return; }
+        }
+            const result = getAuthorGraph(graph, { deferTypes: !job.typesResolved });
             const loadedNodes: Node[] = result[0];
             const loadedEdges: Edge[] = result[1];
             // one uid index for the position writeback below; a .find per node made this loop
@@ -1172,7 +1257,7 @@ export const AuthoringComponent = () => {
             reactFlowInstance?.setViewport({ x: 0, y: 0, zoom: LOD_ZOOM_THRESHOLD / 2 });
             setLoadingState({ active: true, step: "Rendering", progress: 0.82 });
             await nextFrame();
-            if (cancelled) { return; }
+            if (job.cancelled) { return; }
             // Each batch costs a full frame *and* an O(total nodes) reactflow store rebuild, so
             // small batches paid that rebuild dozens of times for no benefit.
             const NODE_BATCH = 1000;
@@ -1189,7 +1274,7 @@ export const AuthoringComponent = () => {
                 const done = Math.min(i + NODE_BATCH, loadedNodes.length) / loadedNodes.length;
                 setLoadingState({ active: true, step: "Rendering", progress: 0.82 + done * 0.08 });
                 await nextFrame();
-                if (cancelled) { return; }
+                if (job.cancelled) { return; }
             }
 
             // "Connecting": let React commit the nodes and reactflow synthesize their custom handles
@@ -1201,16 +1286,21 @@ export const AuthoringComponent = () => {
             await nextFrame();
             await nextFrame();
             await nextFrame();
-            if (cancelled) { return; }
+            if (job.cancelled) { return; }
             setEdges(loadedEdges);
             frameGraph();
+
+            if (job.typesResolved) {
+                setLoadingState(null);
+                return;
+            }
 
             // "Resolving types": now that the canvas is on-screen, run the deferred O(n²) type-group
             // fixpoint (mutates the model in place), then recolor the gray value wires to their
             // resolved type colors and bump node data so any detailed (zoomed-in) node repaints.
             setLoadingState({ active: true, step: "Resolving types", progress: 0.95 });
             await nextFrame();
-            if (cancelled) { return; }
+            if (job.cancelled) { return; }
             propagateGraphGroupTypes(graph.nodes, true);
             const nodeByUid = modelByUid;
             setEdges(eds => eds.map((edge) => {
@@ -1235,13 +1325,41 @@ export const AuthoringComponent = () => {
             // markApplied: a finished load/rebuild *is* the applied graph, so this result seeds the
             // snapshot the "Loaded with issues" panel reports
             const committed = await runLiveValidation({ markApplied: true });
-            if (cancelled || !committed) { return; }
+            if (job.cancelled || !committed) { return; }
             setLoadingState(null);
         };
 
-        rebuild();
-        return () => { cancelled = true; };
-    }, [graph, reactFlowInstance]);
+    useEffect(() => {
+        // the untouched initial graph means nothing has been loaded yet. Any real load (even of an
+        // empty graph) replaces identity via setGraph, so it won't match this.
+        if (graph === initialGraph) { return; }
+        // the canvas build needs the instance (fitView); a load that lands before it retries then
+        if (!reactFlowInstance) { return; }
+        let job = loadJobRef.current;
+        if (job === null || job.graph !== graph) {
+            // a newer load supersedes the running one: it bails at its next checkpoint
+            if (job !== null) { job.cancelled = true; }
+            job = { graph, cancelled: false, typesResolved: false };
+            loadJobRef.current = job;
+            // don't leave the previous graph's canvas behind a deferred new one
+            if (lastSyncedGraphRef.current !== null) {
+                lastSyncedGraphRef.current = null;
+                setNodes([]);
+                setEdges([]);
+            }
+        }
+        if (lastSyncedGraphRef.current === graph) { return; }
+        const mayBuild = visible && (graph.nodes.length <= LARGE_GRAPH_NODE_COUNT || canvasConfirmedFor === graph);
+        if (mayBuild) {
+            lastSyncedGraphRef.current = graph;
+            setCanvasBuiltFor(graph);
+            buildCanvas(job);
+        } else if (job.modelReady === undefined) {
+            job.modelReady = prepareModel(job);
+        }
+    }, [graph, reactFlowInstance, visible, canvasConfirmedFor]);
+
+    useEffect(() => () => { if (loadJobRef.current !== null) { loadJobRef.current.cancelled = true; } }, []);
 
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
@@ -1392,9 +1510,12 @@ export const AuthoringComponent = () => {
 
     return (
         <div className={"panel"}>
+            {awaitingCanvasConsent && (
+                <LargeGraphPrompt nodeCount={graph.nodes.length} onLoad={() => { trackEvent('large_graph_load', { nodeCount: graph.nodes.length }); setCanvasConfirmedFor(graph); }}/>
+            )}
             {/* the graph's own toolbar: same height/treatment as the engine panel's toolbar, so
                 both halves of the workspace start on the same line */}
-            <div className={"panel__toolbar graph-menu-bar"}>
+            <div className={"panel__toolbar graph-menu-bar"} style={awaitingCanvasConsent ? HIDDEN : undefined}>
                 <MenuBarButton
                     id={"add-node-btn"}
                     icon={<IconAddNode/>}
@@ -1432,8 +1553,21 @@ export const AuthoringComponent = () => {
                     isActive={authoringComponentModal === AuthoringComponentModelType.NODE_LIST}
                     onClick={() => openPanel(AuthoringComponentModelType.NODE_LIST, 'node_list')}
                 />
+                <MenuBarDivider/>
+                <MenuBarButton
+                    id={"auto-layout-btn"}
+                    icon={<IconAutoLayout/>}
+                    label={"Auto Layout"}
+                    title={"Auto Layout: rearrange all nodes (replaces the current positions)"}
+                    isActive={arranging}
+                    disabled={arranging}
+                    onClick={autoLayoutGraph}
+                />
                 <span className={"panel__toolbar-spacer"}/>
                 {/* view actions live on the right of the bar, ahead of the status indicators */}
+                <span className={"graph-node-count"} data-testid={"graph-node-count"} title={"Nodes in the graph"}>
+                    {nodes.length.toLocaleString("en-US")} {nodes.length === 1 ? "node" : "nodes"}
+                </span>
                 <MenuBarButton
                     id={"search-graph-btn"}
                     icon={<IconSearch/>}
@@ -1449,6 +1583,8 @@ export const AuthoringComponent = () => {
             <div
                 ref={reactFlowRef}
                 className={`panel__body authoring-view${fullscreenFallback ? " authoring-view--fullscreen-fallback" : ""}`}
+                // hidden rather than unmounted while waiting for consent: reactflow keeps its instance
+                style={awaitingCanvasConsent ? HIDDEN : undefined}
                 data-testid={"authoring-view"}
                 onContextMenuCapture={suppressBrowserContextMenu}
                 onContextMenu={suppressBrowserContextMenu}

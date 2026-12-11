@@ -3,12 +3,15 @@ import {Button, Container, Dropdown, Modal} from "react-bootstrap";
 import {
     AbstractMesh,
     ArcRotateCamera,
+    AssetContainer,
+    Camera,
     Color4,
     DirectionalLight,
     FramingBehavior,
     Engine,
     HemisphericLight,
     Mesh,
+    Node,
     SceneLoader,
     Vector3
 } from "@babylonjs/core";
@@ -28,11 +31,42 @@ import { loadSelectedModelGraph } from "./modelGraphExecution";
 import { attachSkinLoadedMetadata, BabylonLoadedModel, buildBabylonDecoratorWorld, buildBabylonLoadedModel } from "./babylonLoadedModel";
 import { downloadInteractiveModel, ModelExportFormat, ModelSource } from "./modelExport";
 import { entriesFromDataTransfer, entriesFromFileList, findModelEntry, ModelFileEntry, pluginExtensionForName, pluginExtensionForUrl, registerModelFiles } from "./modelFiles";
-import { configureModelNavigation, MODEL_VIEW_Z_DIRECTION } from "./cameraFraming";
+import { configureModelNavigation, MODEL_VIEW_Z_DIRECTION, orbitPivotDistance } from "./cameraFraming";
 import { useDevicePixelRatio } from "../../hooks/useDevicePixelRatio";
 import { useFullscreen } from "../../hooks/useFullscreen";
 import { IconDownload, IconPlay, IconSendEvent, IconUpload } from "../toolbarIcons";
 import { ViewportControls } from "./ViewportControls";
+
+interface BabylonFileCameraView {
+    position: Vector3;
+    forward: Vector3;
+    fov?: number;
+}
+
+// a file's default camera: the first camera node of the loaded scene, depth-first (glTF has no
+// explicit default; this is what viewers commonly pick). Read before createDefaultCamera swaps
+// the active camera.
+const readFileCameraView = (container: AssetContainer): BabylonFileCameraView | undefined => {
+    const findCamera = (node: Node): Camera | undefined => {
+        if (node instanceof Camera) return node;
+        for (const child of node.getChildren()) {
+            const found = findCamera(child);
+            if (found) return found;
+        }
+        return undefined;
+    };
+    for (const root of container.rootNodes) {
+        const camera = findCamera(root);
+        if (!camera) continue;
+        camera.getViewMatrix(true);
+        return {
+            position: camera.globalPosition.clone(),
+            forward: camera.getForwardRay(1).direction.normalizeToNew(),
+            fov: camera.mode === Camera.PERSPECTIVE_CAMERA ? camera.fov : undefined,
+        };
+    }
+    return undefined;
+};
 
 enum BabylonEngineModal {
     CUSTOM_EVENT = "CUSTOM_EVENT",
@@ -312,8 +346,9 @@ export const BabylonEngineComponent: React.FC<BabylonEngineComponentProps> = ({ 
         container.addAllToScene();
         reportGlbExtensionDiagnostics();
 
+        const fileCamera = readFileCameraView(container);
         sceneRef.current?.createDefaultCamera(true, true, true);
-        autoFrame();
+        autoFrame(fileCamera);
         const loadedModel = buildBabylonLoadedModel(container);
         return loadedModel;
     };
@@ -374,7 +409,8 @@ export const BabylonEngineComponent: React.FC<BabylonEngineComponentProps> = ({ 
         }
     }
 
-    const autoFrame = () => {
+    // frames the whole model, or opens it from the file's own camera when given; orbiting stays free
+    const autoFrame = (fileCamera?: BabylonFileCameraView) => {
         function computeSceneBoundingBox(scene: Scene) {
             let min = new Vector3(Number.MAX_VALUE, Number.MAX_VALUE, Number.MAX_VALUE);
             let max = new Vector3(-Number.MAX_VALUE, -Number.MAX_VALUE, -Number.MAX_VALUE);
@@ -409,6 +445,12 @@ export const BabylonEngineComponent: React.FC<BabylonEngineComponentProps> = ({ 
             center.z + distance * MODEL_VIEW_Z_DIRECTION,
         ));
         camera.radius = distance;
+        if (fileCamera) {
+            const pivot = orbitPivotDistance(fileCamera.position, fileCamera.forward, center, maxDimension);
+            camera.target = fileCamera.position.add(fileCamera.forward.scale(pivot));
+            camera.setPosition(fileCamera.position.clone());
+            if (fileCamera.fov !== undefined) camera.fov = fileCamera.fov;
+        }
         // loading replaces the camera (createDefaultCamera), so navigation is set up on every frame-in
         configureModelNavigation(camera, maxDimension);
     }
@@ -431,8 +473,9 @@ export const BabylonEngineComponent: React.FC<BabylonEngineComponentProps> = ({ 
             container.addAllToScene();
             reportGlbExtensionDiagnostics();
 
+            const fileCamera = readFileCameraView(container);
             sceneRef.current?.createDefaultCamera(true, true, true);
-            autoFrame();
+            autoFrame(fileCamera);
 
             const worldInfo = buildBabylonDecoratorWorld(buildBabylonLoadedModel(container));
             

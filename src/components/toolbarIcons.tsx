@@ -36,6 +36,16 @@ export const IconNodeTypes = () => (
     </svg>
 );
 
+// three columns of boxes linked left to right: "arrange the graph"
+export const IconAutoLayout = () => (
+    <svg {...iconProps}>
+        <rect x="2" y="9" width="5" height="6" rx="1"/>
+        <rect x="10" y="3" width="5" height="6" rx="1"/><rect x="10" y="15" width="5" height="6" rx="1"/>
+        <rect x="18" y="9" width="4" height="6" rx="1"/>
+        <path d="M7 12h1.5v-6H10M8.5 12v6H10M15 6h1.5v6H18M15 18h1.5v-6"/>
+    </svg>
+);
+
 export const IconSearch = () => (
     <svg {...iconProps}>
         <circle cx="11" cy="11" r="7"/>

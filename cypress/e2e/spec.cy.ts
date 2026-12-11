@@ -2,7 +2,7 @@ import fs from 'fs'
 
 describe('Basic UI', () => {
   it('should create a graph and run it', () => {
-    cy.visit('http://localhost:3000')
+    cy.visit('http://localhost:3000/?view=both')
 
     // add a start node
     cy.get('[data-testid="authoring-view"]').rightclick('left')
@@ -22,7 +22,7 @@ describe('Basic UI', () => {
 
 
   it('should upload a glb file and play it', () => {
-    cy.visit('http://localhost:3000')
+    cy.visit('http://localhost:3000/?view=both')
 
     // uplaod test glb file
     cy.get('[data-testid="babylon-engine-file-input"]').selectFile('cypress/assets/rot_cube.glb', {force: true})
@@ -54,7 +54,7 @@ describe('Basic UI', () => {
   })
 
   it("MathTests", () => {
-    cy.visit('http://localhost:3000')
+    cy.visit('http://localhost:3000/?view=both')
 
      // uplaod test glb file
      cy.get('[data-testid="babylon-engine-file-input"]').selectFile('cypress/assets/MathTests.glb', {force: true})
@@ -62,6 +62,8 @@ describe('Basic UI', () => {
      cy.wait(250)
 
      cy.get('[data-testid="babylon-engine-canvas"]').scrollIntoView()
+     // the file has its own camera; frame the model so the snapshot keeps the fitted view
+     cy.get('[data-testid="frame-btn"]').click({force: true})
 
      cy.wait(2000)
 
@@ -75,7 +77,7 @@ describe('Basic UI', () => {
 
   describe('matrix tests', () => {
     it("FromWorldToWorldTests", () => {
-      cy.visit('http://localhost:3000')
+      cy.visit('http://localhost:3000/?view=both')
 
       // uplaod test glb file
       cy.get('[data-testid="babylon-engine-file-input"]').selectFile('cypress/assets/matrix/FromWorldToWorldTests.glb', {force: true})
@@ -96,7 +98,7 @@ describe('Basic UI', () => {
 
     }),
     it("MatrixTest_ComposeDecompose", () => {
-      cy.visit('http://localhost:3000')
+      cy.visit('http://localhost:3000/?view=both')
 
       // uplaod test glb file
       cy.get('[data-testid="babylon-engine-file-input"]').selectFile('cypress/assets/matrix/MatrixTest_ComposeDecompose.glb', {force: true})
@@ -117,7 +119,7 @@ describe('Basic UI', () => {
 
     }),
     it("MatrixTest_GlobalMatrix_Decompose-Compose-Decompose", () => {
-      cy.visit('http://localhost:3000')
+      cy.visit('http://localhost:3000/?view=both')
 
       // uplaod test glb file
       cy.get('[data-testid="babylon-engine-file-input"]').selectFile('cypress/assets/matrix/MatrixTest_GlobalMatrix_Decompose-Compose-Decompose.glb', {force: true})

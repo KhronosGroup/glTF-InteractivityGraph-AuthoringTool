@@ -32,7 +32,7 @@ export const App = () => {
   // which pane(s) of the workspace are shown — hiding a pane leaves it mounted (see
   // app-split__pane--hidden) so switching back doesn't pay for rebuilding the canvas or graph
   // from scratch.
-  const [viewMode, setViewMode] = useState<ViewMode>('both');
+  const [viewMode, setViewMode] = useState<ViewMode>('scene');
   // fraction of the split row's width given to the left (engine) panel; the divider drags this
   const [splitRatio, setSplitRatio] = useState(0.5);
   const [dividerHovered, setDividerHovered] = useState(false);
@@ -237,7 +237,7 @@ export const App = () => {
                 className={`app-split__pane${viewMode === "scene" ? " app-split__pane--hidden" : ""}`}
                 style={{flexGrow: viewMode === "both" ? 1 - splitRatio : 1}}
             >
-                <AuthoringComponent/>
+                <AuthoringComponent visible={viewMode !== "scene"}/>
             </div>
           </div>
         </main>

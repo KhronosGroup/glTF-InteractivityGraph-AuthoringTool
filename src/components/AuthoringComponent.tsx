@@ -105,6 +105,8 @@ interface CanvasLoadJob {
     cancelled: boolean;
     // the model-only pass already propagated types (getAuthorGraph can color wires directly)
     typesResolved: boolean;
+    // grouped socket types were already propagated (before auto-layout, which sizes editors by type)
+    groupTypesPropagated?: boolean;
     // set while/after the model-only pass ran because the canvas was deferred
     modelReady?: Promise<void>;
 }
@@ -318,7 +320,7 @@ export const AuthoringComponent = ({ visible = true }: { visible?: boolean }) =>
     // ids of the edges connecting that upstream hierarchy, highlighted alongside the nodes
     const [ancestorEdgeIds, setAncestorEdgeIds] = useState<Set<string>>(new Set());
 
-    const {graph, getAuthorGraph, addDeclaration, addNode, removeNode, liveDiagnostics, graphDirty, markGraphDirty, requestPlay, setLoadingState, runLiveValidation} = useContext(InteractivityGraphContext);
+    const {graph, getAuthorGraph, addDeclaration, addNode, removeNode, liveDiagnostics, graphDirty, markGraphDirty, requestPlay, setLoadingState, getLoadingState, runLiveValidation} = useContext(InteractivityGraphContext);
     // the graph object identity we last rebuilt the canvas from; a load replaces graph identity
     // (setGraph), which is the signal to rebuild — interactive edits mutate the same object in
     // place and leave identity untouched, so they never retrigger a rebuild
@@ -441,13 +443,18 @@ export const AuthoringComponent = ({ visible = true }: { visible?: boolean }) =>
 
     // Re-run the auto-layout over the whole graph, replacing every node position (there is no undo).
     const [arranging, setArranging] = useState(false);
+    // the graph on screen now; an async arrange checks it to drop results for a replaced graph
+    const currentGraphRef = useRef(graph);
+    currentGraphRef.current = graph;
     const autoLayoutGraph = useCallback(async () => {
-        if (arranging || graph.nodes.length === 0) { return; }
+        // a running load mounts nodes in batches from its own positions and would undo this one
+        if (arranging || graph.nodes.length === 0 || getLoadingState()?.active) { return; }
         setArranging(true);
         try {
             // positions follow the node order at dispatch; edits during the await must not shift them
             const laidOut = [...graph.nodes];
             const positions = await layoutAuthoredNodes(laidOut, graph.types);
+            if (currentGraphRef.current !== graph) { return; }
             const byUid = new Map<string, XYPosition>();
             laidOut.forEach((graphNode, i) => {
                 const position = { x: positions[2 * i], y: positions[2 * i + 1] };
@@ -455,11 +462,11 @@ export const AuthoringComponent = ({ visible = true }: { visible?: boolean }) =>
                 if (graphNode.uid !== undefined) { byUid.set(graphNode.uid, position); }
             });
             setNodes((nds: Node[]) => nds.map((n) => { const p = byUid.get(n.id); return p ? { ...n, position: p } : n; }));
-            requestAnimationFrame(() => frameGraph(300));
+            requestAnimationFrame(() => { if (currentGraphRef.current === graph) { frameGraph(300); } });
         } finally {
             setArranging(false);
         }
-    }, [arranging, graph, setNodes, frameGraph]);
+    }, [arranging, graph, setNodes, frameGraph, getLoadingState]);
 
     const hasIntersection = (arr1: any[], arr2: any[]): boolean => {
         const set1 = new Set(arr1);
@@ -1154,6 +1161,9 @@ export const AuthoringComponent = ({ visible = true }: { visible?: boolean }) =>
     // main thread for big graphs; the canvas build writes them back per node too
     const applyAutoLayout = async (job: CanvasLoadJob) => {
         if (!needsAutoLayout(job.graph.nodes)) { return; }
+        // node sizes depend on resolved socket types (e.g. a grouped input that becomes a matrix)
+        propagateGraphGroupTypes(job.graph.nodes, true);
+        job.groupTypesPropagated = true;
         const laidOut = [...job.graph.nodes];
         const positions = await layoutAuthoredNodes(laidOut, job.graph.types);
         if (job.cancelled) { return; }
@@ -1170,7 +1180,7 @@ export const AuthoringComponent = ({ visible = true }: { visible?: boolean }) =>
         setLoadingState({ active: true, step: "Resolving types", progress: 0.9 });
         await nextFrame();
         if (job.cancelled) { return; }
-        propagateGraphGroupTypes(job.graph.nodes, true);
+        if (!job.groupTypesPropagated) { propagateGraphGroupTypes(job.graph.nodes, true); }
         job.typesResolved = true;
         setLoadingState({ active: true, step: "Checking", progress: 0.97 });
         const committed = await runLiveValidation({ markApplied: true });
@@ -1276,7 +1286,7 @@ export const AuthoringComponent = ({ visible = true }: { visible?: boolean }) =>
             setLoadingState({ active: true, step: "Resolving types", progress: 0.95 });
             await nextFrame();
             if (job.cancelled) { return; }
-            propagateGraphGroupTypes(graph.nodes, true);
+            if (!job.groupTypesPropagated) { propagateGraphGroupTypes(graph.nodes, true); }
             const nodeByUid = modelByUid;
             setEdges(eds => eds.map((edge) => {
                 const sourceNode = nodeByUid.get(edge.source);

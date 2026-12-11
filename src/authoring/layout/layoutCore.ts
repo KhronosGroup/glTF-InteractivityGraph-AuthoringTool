@@ -575,7 +575,7 @@ export function computeLayout(input: LayoutInput, options: LayoutOptions = {}, s
         for (let l = 0; l < layerCount; l++) { layerX[l] = x; x += layerMaxW[l] + layerGap; }
         layerX[layerCount] = x;
         // fold very long blocks (e.g. a 500-step data chain) into stacked bands of consecutive layers
-        const bands = Math.max(1, Math.round(layerCount / maxBandLayers));
+        const bands = Math.max(1, Math.ceil(layerCount / maxBandLayers));
         const bandSize = Math.ceil(layerCount / bands);
         const bandMin = new Float64Array(bands).fill(Infinity), bandMax = new Float64Array(bands).fill(-Infinity);
         for (let i = 0; i < count; i++) {

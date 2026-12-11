@@ -62,6 +62,8 @@ describe('Basic UI', () => {
      cy.wait(250)
 
      cy.get('[data-testid="babylon-engine-canvas"]').scrollIntoView()
+     // the file has its own camera; frame the model so the snapshot keeps the fitted view
+     cy.get('[data-testid="frame-btn"]').click({force: true})
 
      cy.wait(2000)
 

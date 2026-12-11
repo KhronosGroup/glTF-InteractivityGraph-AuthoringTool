@@ -57,7 +57,7 @@ describe("SampleSidebar variants", () => {
     it("builds URLs for JSON glTF variants and falls back for GLB-only assets", () => {
         expect(resolveSampleVariant(showcase, "glTF")).toBe("glTF");
         expect(buildSampleUrl(showcase, false, "glTF")).toBe(
-            "https://raw.githubusercontent.com/KhronosGroup/glTF-Test-Assets-Interactivity/main/Models/BowShooting/glTF/BowShooting.gltf",
+            "https://raw.githubusercontent.com/needle-tools/glTF-Test-Assets-Interactivity/main/Models/BowShooting/glTF/BowShooting.gltf",
         );
         expect(resolveSampleVariant(testAsset, "glTF")).toBe("glTF-Binary");
     });
@@ -77,7 +77,7 @@ describe("SampleSidebar variants", () => {
         fireEvent.click(screen.getByText("Bow Shooting"));
 
         await waitFor(() => expect(onSelectModel).toHaveBeenCalledWith(
-            "https://raw.githubusercontent.com/KhronosGroup/glTF-Test-Assets-Interactivity/main/Models/BowShooting/glTF/BowShooting.gltf",
+            "https://raw.githubusercontent.com/needle-tools/glTF-Test-Assets-Interactivity/main/Models/BowShooting/glTF/BowShooting.gltf",
         ));
     });
 });

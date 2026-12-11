@@ -450,6 +450,11 @@ export const BabylonEngineComponent: React.FC<BabylonEngineComponentProps> = ({ 
         }
         // loading replaces the camera (createDefaultCamera), so navigation is set up on every frame-in
         configureModelNavigation(camera, maxDimension);
+        if (fileCamera) {
+            // a file camera may sit beyond the model-size limits; widen them so its pose is not clamped
+            camera.upperRadiusLimit = Math.max(camera.upperRadiusLimit ?? 0, camera.radius * 2);
+            camera.maxZ = Math.max(camera.maxZ, (camera.radius + maxDimension) * 2);
+        }
     }
 
     const loadModelFromUrl = async (url: string) => {

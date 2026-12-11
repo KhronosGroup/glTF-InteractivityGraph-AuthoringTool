@@ -11,6 +11,8 @@ export const NODE_METRICS = {
     section: 33,
     row: 26.6,
     editor: 57,
+    // each further row of a matrix editor (26px cell + 4px grid gap)
+    matrixRow: 30,
     configField: 51,
     pointerField: 93,
     nodeIndexField: 71,
@@ -33,6 +35,14 @@ type TypeTable = { signature?: string }[] | undefined;
 
 const signatureOf = (value: AuthoredValue, types: TypeTable): string | undefined =>
     typeof value.type === "number" ? types?.[value.type]?.signature : undefined;
+
+const MATRIX_ROWS: Record<string, number> = { float2x2: 2, float3x3: 3, float4x4: 4 };
+
+// height of an unconnected input's inline editor; matrix editors render one row per matrix row
+const editorHeight = (value: AuthoredValue, types: TypeTable): number => {
+    const rows = MATRIX_ROWS[signatureOf(value, types) ?? ""] ?? 1;
+    return NODE_METRICS.editor + (rows - 1) * NODE_METRICS.matrixRow;
+};
 
 const configHeight = (node: AuthoredNode): number => {
     const M = NODE_METRICS;
@@ -73,7 +83,7 @@ const boxOf = (node: AuthoredNode, types: TypeTable): NodeBox => {
     let inH = 0;
     for (const v of Object.values(node.values?.input ?? {})) {
         if (v.node !== undefined) { inH += M.row; continue; }
-        inH += M.editor;
+        inH += editorHeight(v, types);
         const sig = signatureOf(v, types);
         if (op.startsWith("event/")) { continue; }
         if (sig === "float4" || sig === "float4x4" || sig === "float3x3" || sig === "float2x2" || sig === "ref") {
@@ -101,11 +111,11 @@ const indexIn = (record: Record<string, unknown> | undefined, key: string | unde
 };
 
 // socket y of a value input, accounting for the inline editors of unconnected inputs above it
-const valueInputY = (node: AuthoredNode, box: NodeBox, key: string): number => {
+const valueInputY = (node: AuthoredNode, box: NodeBox, key: string, types: TypeTable): number => {
     let y = box.valueY;
     for (const [k, v] of Object.entries(node.values?.input ?? {})) {
         if (k === key) { break; }
-        y += v.node === undefined ? NODE_METRICS.editor : NODE_METRICS.row;
+        y += v.node === undefined ? editorHeight(v, types) : NODE_METRICS.row;
     }
     return y + NODE_METRICS.row / 2;
 };
@@ -128,7 +138,7 @@ export function buildLayoutInput(nodes: AuthoredNode[], types?: TypeTable): Layo
             if (j === undefined) { continue; }
             src.push(j); dst.push(i); kind.push(EDGE_DATA);
             srcY.push(boxes[j].valueY + indexIn(nodes[j].values?.output, value.socket) * NODE_METRICS.row + half);
-            dstY.push(valueInputY(node, boxes[i], key));
+            dstY.push(valueInputY(node, boxes[i], key, types));
         }
         let k = 0;
         for (const flow of Object.values(node.flows?.output ?? {})) {

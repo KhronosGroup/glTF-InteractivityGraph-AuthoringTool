@@ -445,9 +445,11 @@ export const AuthoringComponent = ({ visible = true }: { visible?: boolean }) =>
         if (arranging || graph.nodes.length === 0) { return; }
         setArranging(true);
         try {
-            const positions = await layoutAuthoredNodes(graph.nodes, graph.types);
+            // positions follow the node order at dispatch; edits during the await must not shift them
+            const laidOut = [...graph.nodes];
+            const positions = await layoutAuthoredNodes(laidOut, graph.types);
             const byUid = new Map<string, XYPosition>();
-            graph.nodes.forEach((graphNode, i) => {
+            laidOut.forEach((graphNode, i) => {
                 const position = { x: positions[2 * i], y: positions[2 * i + 1] };
                 graphNode.metadata = { ...graphNode.metadata, positionX: position.x, positionY: position.y };
                 if (graphNode.uid !== undefined) { byUid.set(graphNode.uid, position); }
@@ -1152,9 +1154,10 @@ export const AuthoringComponent = ({ visible = true }: { visible?: boolean }) =>
     // main thread for big graphs; the canvas build writes them back per node too
     const applyAutoLayout = async (job: CanvasLoadJob) => {
         if (!needsAutoLayout(job.graph.nodes)) { return; }
-        const positions = await layoutAuthoredNodes(job.graph.nodes, job.graph.types);
+        const laidOut = [...job.graph.nodes];
+        const positions = await layoutAuthoredNodes(laidOut, job.graph.types);
         if (job.cancelled) { return; }
-        job.graph.nodes.forEach((node, i) => {
+        laidOut.forEach((node, i) => {
             node.metadata = { ...node.metadata, positionX: positions[2 * i], positionY: positions[2 * i + 1] };
         });
     };

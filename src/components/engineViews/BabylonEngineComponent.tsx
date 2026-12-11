@@ -41,7 +41,6 @@ import { ViewportControls } from "./ViewportControls";
 interface BabylonFileCameraView {
     position: Vector3;
     forward: Vector3;
-    fov?: number;
 }
 
 // a file's default camera: the first camera node of the loaded scene, depth-first (glTF has no
@@ -63,7 +62,6 @@ const readFileCameraView = (container: AssetContainer): BabylonFileCameraView | 
         return {
             position: camera.globalPosition.clone(),
             forward: camera.getForwardRay(1).direction.normalizeToNew(),
-            fov: camera.mode === Camera.PERSPECTIVE_CAMERA ? camera.fov : undefined,
         };
     }
     return undefined;
@@ -452,7 +450,6 @@ export const BabylonEngineComponent: React.FC<BabylonEngineComponentProps> = ({ 
             const pivot = orbitPivotDistance(fileCamera.position, fileCamera.forward, center, maxDimension);
             camera.target = fileCamera.position.add(fileCamera.forward.scale(pivot));
             camera.setPosition(fileCamera.position.clone());
-            if (fileCamera.fov !== undefined) camera.fov = fileCamera.fov;
         }
         // loading replaces the camera (createDefaultCamera), so navigation is set up on every frame-in
         configureModelNavigation(camera, maxDimension);

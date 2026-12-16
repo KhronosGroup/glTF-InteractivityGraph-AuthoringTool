@@ -1,6 +1,6 @@
 describe('Diagnostics panel visibility (manual verification)', () => {
   it('shows the panel and counter when a node has a live missing-value warning', () => {
-    cy.visit('http://localhost:3000')
+    cy.visit('http://localhost:3000/?view=both')
 
     // sanity: panel must not be visible before any warning exists
     cy.get('[data-testid="diagnostics-panel"]').should('not.exist')

@@ -51,3 +51,15 @@ export const configureModelNavigation = (camera: ArcRotateCamera, modelSize: num
         updateForDistance();
     }
 };
+
+export interface Xyz { x: number; y: number; z: number }
+
+/**
+ * How far ahead of a file camera the orbit pivot sits: where its view axis passes the model's
+ * center (projected onto the axis), so orbiting circles the model. Kept a little in front when
+ * the model is behind or right at the camera.
+ */
+export const orbitPivotDistance = (position: Xyz, forward: Xyz, center: Xyz, modelSize: number): number => {
+    const along = (center.x - position.x) * forward.x + (center.y - position.y) * forward.y + (center.z - position.z) * forward.z;
+    return Math.max(along, modelSize * 0.1, 1e-3);
+};

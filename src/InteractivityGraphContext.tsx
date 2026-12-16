@@ -15,11 +15,6 @@ import { getExecutableDeclarationIndex, isUnsetConfigurationValue, toExecutableC
 
 const edgeStyle = (color: string) => ({ stroke: color, strokeWidth: 2 });
 
-// Auto-layout spacing (used when a loaded graph carries no node positions): the grid pitch between
-// nodes, and the gap left between two disjoint components once they are packed.
-const NODE_SPACING = 500;
-const COMPONENT_GAP = 800;
-
 // How long an edit burst is collected before the live validation pass runs (see markGraphDirty).
 // Short enough that a warning appears effectively while typing, long enough that holding a key
 // down or dragging a slider doesn't queue one whole-graph pass per keystroke.
@@ -389,8 +384,8 @@ export const InteractivityGraphProvider = ({ children }: { children: React.React
         const events: IInteractivityEvent[] = graph.events;
         const variables: IInteractivityVariable[] = graph.variables;
 
-        // uid -> model node, built once so the per-edge source lookup below (and the layout BFS) is
-        // O(1) instead of an O(n) graph.nodes.find per edge (was O(n*e) on load of a big graph)
+        // uid -> model node, built once so the per-edge source lookup below is O(1) instead of an
+        // O(n) graph.nodes.find per edge (was O(n*e) on load of a big graph)
         const nodeByUid = new Map<string, AuthoredNode>();
         graph.nodes.forEach((n) => { if (n.uid !== undefined) { nodeByUid.set(n.uid, n); } });
 
@@ -477,151 +472,7 @@ export const InteractivityGraphProvider = ({ children }: { children: React.React
             }
           }
         });
-      
-        // set up structure for nodes if one does not exist
-        if (!nodes.some(node => node.position.y !== 0 || node.position.x !== 0)) {
-          // Precompute O(1) lookups reused across the layout below: reactflow node by id, outgoing
-          // edges per source, and the set of nodes that are some edge's target (i.e. non-roots).
-          // Replaces the per-iteration nodes.find / edges.filter / edges.some that made the BFS
-          // O(n*e) on a big graph.
-          const nodeById = new Map<string, Node>();
-          nodes.forEach((node) => nodeById.set(node.id, node));
-          const outEdgesBySource = new Map<string, string[]>();
-          const targetIds = new Set<string>();
-          // Build adjacency list
-          const adjacencyList: Record<string, string[]> = {};
-          edges.forEach((edge) => {
-            const { source, target } = edge;
-            if (!adjacencyList[source]) {
-              adjacencyList[source] = [];
-            }
-            if (!adjacencyList[target]) {
-              adjacencyList[target] = [];
-            }
-            adjacencyList[source].push(target);
-            adjacencyList[target].push(source);
-            (outEdgesBySource.get(source) ?? outEdgesBySource.set(source, []).get(source)!).push(target);
-            targetIds.add(target);
-          });
-      
-          const visited: Record<string, boolean> = {};
-          const disjointGraphs: string[][] = [];
-          // one buffer for every component, walked with a head index — Array.shift() on a queue
-          // holding thousands of nodes is O(n) per dequeue, i.e. O(n²) for the whole traversal
-          const queue: string[] = [];
 
-          // Traverse graph and assign disjointGraphs
-          nodes.forEach((node) => {
-            const { id } = node;
-            if (!visited[id]) {
-              visited[id] = true;
-              const disjointGraph: string[] = [];
-              queue.length = 0;
-              queue.push(id);
-              let head = 0;
-
-              while (head < queue.length) {
-                const currentNode = queue[head++];
-                disjointGraph.push(currentNode);
-
-                if (adjacencyList[currentNode]) {
-                  adjacencyList[currentNode].forEach((neighbor) => {
-                    if (!visited[neighbor]) {
-                      visited[neighbor] = true;
-                      queue.push(neighbor);
-                    }
-                  });
-                }
-              }
-
-              disjointGraphs.push(disjointGraph);
-            }
-          });
-      
-            // Each disjoint component is laid out on its own at the origin, then the components are
-            // packed into a roughly square canvas below. They used to be stacked in one vertical
-            // column, which on a graph with hundreds of components (Overview has 243, mathtests 398)
-            // produced a canvas over a million units tall but only ~150k wide — an aspect ratio no
-            // viewport can usefully frame, so "fit the graph" showed under 1% of it and exploring
-            // meant scrolling down a near-empty corridor.
-            const componentBoxes: { nodeIds: string[], minX: number, minY: number, width: number, height: number }[] = [];
-
-            disjointGraphs.forEach((disjointGraph) => {
-              // Each layer is a vertical column of a disjoint graph. Since we start at the leftmost column where x = -500 (starting point).
-              let lastLayer: string[] = disjointGraph.filter(nodeId => !targetIds.has(nodeId));
-              for (let i = 0; i < lastLayer.length; i++) {
-                const node = nodeById.get(lastLayer[i])!;
-                node.position.x = -500;
-                node.position.y = 500 * i;
-              }
-
-              let nextLayer: string[] = [];
-              for (const nodeId of lastLayer) {
-                nextLayer.push(...(outEdgesBySource.get(nodeId) ?? []));
-              }
-              nextLayer = [...new Set(nextLayer)];
-
-              let xOffset = 0;
-              // the walk has no visited set (a node reachable at several depths is deliberately
-              // re-placed at the deepest one), so bound it by the component size: a graph with a
-              // cycle would otherwise spin here forever instead of just laying out oddly
-              let layerBudget = disjointGraph.length;
-              while (nextLayer.length > 0 && layerBudget-- > 0) {
-                lastLayer = nextLayer;
-                for (let i = 0; i < lastLayer.length; i++) {
-                  const node = nodeById.get(lastLayer[i])!;
-                  node.position.x = xOffset;
-                  node.position.y = 500 * i;
-                }
-
-                nextLayer = [];
-                for (const nodeId of lastLayer) {
-                  nextLayer.push(...(outEdgesBySource.get(nodeId) ?? []));
-                }
-                nextLayer = [...new Set(nextLayer)];
-                xOffset += 500;
-              }
-
-              // this component's own bounds, so the packing below can place it as one block
-              let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-              for (const nodeId of disjointGraph) {
-                const { x, y } = nodeById.get(nodeId)!.position;
-                minX = Math.min(minX, x); minY = Math.min(minY, y);
-                maxX = Math.max(maxX, x); maxY = Math.max(maxY, y);
-              }
-              componentBoxes.push({
-                nodeIds: disjointGraph,
-                minX, minY,
-                width: maxX - minX + NODE_SPACING,
-                height: maxY - minY + NODE_SPACING,
-              });
-          });
-
-          // Shelf-pack the components into rows, wrapping at a width derived from their total area
-          // so the finished canvas comes out roughly square and can actually be framed.
-          const totalArea = componentBoxes.reduce((sum, box) => sum + box.width * box.height, 0);
-          const rowWidthLimit = Math.sqrt(totalArea) * 1.3;
-          let cursorX = 0;
-          let cursorY = 0;
-          let rowHeight = 0;
-          for (const box of componentBoxes) {
-            if (cursorX > 0 && cursorX + box.width > rowWidthLimit) {
-              cursorX = 0;
-              cursorY += rowHeight + COMPONENT_GAP;
-              rowHeight = 0;
-            }
-            const offsetX = cursorX - box.minX;
-            const offsetY = cursorY - box.minY;
-            for (const nodeId of box.nodeIds) {
-              const position = nodeById.get(nodeId)!.position;
-              position.x += offsetX;
-              position.y += offsetY;
-            }
-            cursorX += box.width + COMPONENT_GAP;
-            rowHeight = Math.max(rowHeight, box.height);
-          }
-        }
-      
         return [nodes, edges, events, variables];
       };
 

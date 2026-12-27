@@ -145,6 +145,26 @@ test("integer multiplication uses imul and type-only float literals use NaN defa
   }
 });
 
+test("value connections default to the value output across compiled and interpreted nodes", () => {
+  const f = fixture(),
+    out = f.variable(2, [0]);
+  const product = f.node("math/mul", { a: literal(2, 1.25), b: literal(2, 2) });
+  const fraction = f.node("math/fract", { a: { node: product } });
+  const sum = f.node("math/add", { a: { node: fraction }, b: literal(2, 1) });
+  const sink = f.node(
+    "variable/set",
+    { [out]: wire(sum) },
+    { variables: [out] },
+  );
+  try {
+    f.load();
+    f.run(sink);
+    expect(f.engine.variables[out].value).toEqual([1.5]);
+  } finally {
+    f.engine.dispose();
+  }
+});
+
 test("custom operation overrides retain the interpreter", () => {
   class CustomAdd extends BehaveEngineNode {
     override processNode() {

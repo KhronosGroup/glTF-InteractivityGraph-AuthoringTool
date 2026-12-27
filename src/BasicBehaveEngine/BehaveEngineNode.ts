@@ -247,7 +247,7 @@ export class BehaveEngineNode {
             const source = {...val};
             this.values[key] = source;
             const node = this.idToBehaviourNodeMap.get(Number(val.node))!;
-            input = {source, kind: CONNECTED_INPUT, rawValue: undefined, rawFirst: undefined, rawType: undefined, parsed: undefined, typeIndex: undefined, typeName: "", node, socket: val.socket!};
+            input = {source, kind: CONNECTED_INPUT, rawValue: undefined, rawFirst: undefined, rawType: undefined, parsed: undefined, typeIndex: undefined, typeName: "", node, socket: val.socket ?? "value"};
         } else if (val.type != null) {
             input = {source: val, kind: DEFAULT_INPUT, rawValue: undefined, rawFirst: undefined, rawType: undefined, parsed: undefined, typeIndex: val.type, typeName: this.getType(val.type), node: undefined, socket: ""};
         } else {
